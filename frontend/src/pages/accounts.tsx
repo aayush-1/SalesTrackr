@@ -6,6 +6,7 @@ import { Alert, Back, Completeness, Empty, Field, Loading, Modal, PageHeader, Sa
 import type { Account, AccountMatches, Contact, Detail, Me, Page, Revision } from '../types';
 import { RecordList } from './lists';
 import { AccountMachines, ManualDeliveryForm } from './sales-parts';
+import { ServiceList } from './services';
 
 const indiaStates = [
   'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh',
@@ -260,6 +261,7 @@ export function AccountDetail() {
         </section></div>
       {me.manufacturingEnabled && <AccountMachines account={account.data.revision} />}
       <div className="section-title"><h2>Sales records for this account</h2></div><RecordList accountId={id} />
+      {me.storageBackend === 'firestore' && <><div className="section-title"><h2>Service history</h2><Link className="button primary" to={`/service-records/new?accountId=${id}`}>New service record</Link></div><ServiceList accountId={id} /></>}
       {delivery && <ManualDeliveryForm accountId={id} close={() => setDelivery(false)} />}
       {edit && <Modal title="Edit account" onClose={() => setEdit(false)}><AccountForm key={account.data.revision.id} existing={account.data.revision} onDone={() => setEdit(false)} /></Modal>}
       {contact && <Modal title={contact === 'new' ? 'Add contact' : 'Edit contact'} onClose={() => setContact(null)}><ContactForm accountId={id!} existing={contact === 'new' ? undefined : contact} onDone={() => setContact(null)} /></Modal>}

@@ -1,6 +1,91 @@
 {
   "indexes": [
     {
+      "collectionGroup": "entities", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "kind", "order": "ASCENDING"},
+        {"fieldPath": "conflicted", "order": "ASCENDING"},
+        {"fieldPath": "discarded", "order": "ASCENDING"},
+        {"fieldPath": "status", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "entities", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "kind", "order": "ASCENDING"},
+        {"fieldPath": "conflicted", "order": "ASCENDING"},
+        {"fieldPath": "serviceCreatedAt", "order": "DESCENDING"},
+        {"fieldPath": "entityId", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "entities", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "kind", "order": "ASCENDING"},
+        {"fieldPath": "conflicted", "order": "ASCENDING"},
+        {"fieldPath": "accountId", "order": "ASCENDING"},
+        {"fieldPath": "serviceCreatedAt", "order": "DESCENDING"},
+        {"fieldPath": "entityId", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "entities", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "kind", "order": "ASCENDING"},
+        {"fieldPath": "conflicted", "order": "ASCENDING"},
+        {"fieldPath": "serviceTarget", "order": "ASCENDING"},
+        {"fieldPath": "serviceCreatedAt", "order": "DESCENDING"},
+        {"fieldPath": "entityId", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "entities", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "kind", "order": "ASCENDING"},
+        {"fieldPath": "conflicted", "order": "ASCENDING"},
+        {"fieldPath": "engineerIds", "arrayConfig": "CONTAINS"},
+        {"fieldPath": "serviceCreatedAt", "order": "DESCENDING"},
+        {"fieldPath": "entityId", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "entities", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "serviceTarget", "order": "ASCENDING"},
+        {"fieldPath": "status", "order": "ASCENDING"},
+        {"fieldPath": "discarded", "order": "ASCENDING"},
+        {"fieldPath": "conflicted", "order": "ASCENDING"},
+        {"fieldPath": "finishedOn", "order": "DESCENDING"},
+        {"fieldPath": "completedAt", "order": "DESCENDING"},
+        {"fieldPath": "entityId", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "entities", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "kind", "order": "ASCENDING"},
+        {"fieldPath": "conflicted", "order": "ASCENDING"},
+        {"fieldPath": "serviceRecordId", "order": "ASCENDING"},
+        {"fieldPath": "uploadedAt", "order": "DESCENDING"},
+        {"fieldPath": "entityId", "order": "DESCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "nextServicePlans", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "nextServiceOn", "order": "ASCENDING"},
+        {"fieldPath": "entityId", "order": "ASCENDING"}
+      ]
+    },
+    {
+      "collectionGroup": "nextServicePlans", "queryScope": "COLLECTION",
+      "fields": [
+        {"fieldPath": "accountId", "order": "ASCENDING"},
+        {"fieldPath": "nextServiceOn", "order": "ASCENDING"},
+        {"fieldPath": "entityId", "order": "ASCENDING"}
+      ]
+    },
+    {
       "collectionGroup": "products", "queryScope": "COLLECTION",
       "fields": [
         {"fieldPath": "belowMinimum", "order": "ASCENDING"},
@@ -227,6 +312,10 @@
     }
   ],
   "fieldOverrides": [
+    {"collectionGroup": "entities", "fieldPath": "directoryData", "indexes": []},
+    {"collectionGroup": "entities", "fieldPath": "serviceSearch", "indexes": []},
+    {"collectionGroup": "entities", "fieldPath": "suggestion", "indexes": []},
+    {"collectionGroup": "nextServicePlans", "fieldPath": "suggestion", "indexes": []},
     {"collectionGroup": "manufacturingRecords", "fieldPath": "operations", "indexes": []},
     {"collectionGroup": "manufacturingRecords", "fieldPath": "notes", "indexes": []},
     {"collectionGroup": "manufacturingRecords", "fieldPath": "searchText", "indexes": []},

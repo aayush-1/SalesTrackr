@@ -24,6 +24,8 @@ import { SupplierWorkPage } from './pages/supplier-work';
 import { MachinePartsPage, ModelsPage, PartsHistoryPage } from './pages/sales-parts';
 import { LowStockPage, OrderShortagePage } from './pages/inventory';
 import { ModelPartsPage } from './pages/model-parts';
+import { EngineersPage, NewServicePage, NextServicePage, ServiceDetailPage, ServiceRecordsPage } from './pages/services';
+import { serviceViews } from './service-types';
 import './styles.css';
 
 function Shell() {
@@ -64,6 +66,12 @@ function Workspace({ onRefresh }: { onRefresh: () => void }) {
         {nav.map(([to, title, Icon]) => <NavLink key={to} end to={to} onClick={() => setOpen(false)}><Icon size={18} />{title}</NavLink>)}
         <div className="nav-label">PIPELINE & COLLECTIONS</div>
         {pipeline.map(([view, Icon]) => <NavLink key={view} to={`/view/${view}`} onClick={() => setOpen(false)}><Icon size={17} />{views[view].title}</NavLink>)}
+        {identity.data?.storageBackend === 'firestore' && <div className="service-nav" role="group" aria-label="Service navigation"><div className="nav-label">SERVICE</div>
+          <NavLink to="/engineers" onClick={() => setOpen(false)}><Building2 size={17} />Engineers</NavLink>
+          {([['leads', Leaf], ['in-progress', ClipboardList], ['completed', CheckCheck], ['discarded', ArchiveX]] as const).map(([view, Icon]) =>
+            <NavLink key={view} to={`/service-records/view/${view}`} onClick={() => setOpen(false)}><Icon size={17} />{serviceViews[view].label}</NavLink>)}
+          <NavLink to="/next-service" onClick={() => setOpen(false)}><History size={17} />Next service plan</NavLink>
+        </div>}
       </nav>
       <div className="sidebar-bottom"><div className="avatar">S</div><div><strong>Sales workspace</strong><small>{identity.data?.mode === 'demo' ? 'Local demo · sample data' : 'Private workspace'}</small></div>
         <NavLink to="/settings" className="sidebar-settings" aria-label="Settings" title="Settings" onClick={() => setOpen(false)}><SettingsIcon size={17} /></NavLink>
@@ -127,6 +135,12 @@ createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><
     <Route path="machine-parts" element={<MachinePartsPage />} />
     <Route path="order-shortages" element={<OrderShortagePage />} />
     <Route path="records" element={<Records />} />
+    <Route path="engineers" element={<EngineersPage />} />
+    <Route path="service-records" element={<ServiceRecordsPage />} />
+    <Route path="service-records/view/:view" element={<ServiceRecordsPage />} />
+    <Route path="service-records/new" element={<NewServicePage />} />
+    <Route path="service-records/:id" element={<ServiceDetailPage />} />
+    <Route path="next-service" element={<NextServicePage />} />
     <Route path="view/:view" element={<Records />} />
     <Route path="records/new" element={<NewRecordPage />} />
     <Route path="records/:id" element={<RecordDetail />} />

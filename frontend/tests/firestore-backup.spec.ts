@@ -48,9 +48,13 @@ test('real Firestore demo backs up, downloads, restores selected and uploaded ar
     const inspected = await response;
     expect(inspected.status()).toBe(200);
     await expect(page.getByLabel('Restore preview')).toBeVisible();
-    const values = page.getByLabel('Restore preview').locator('.backup-summary dd');
-    for (const [index, key] of (['account', 'contact', 'record', 'revisions'] as const).entries()) {
-      await expect(values.nth(index + 2)).toHaveText(String(backup.counts[key]));
+    const summary = page.getByLabel('Restore preview').locator('.backup-summary');
+    for (const [label, key] of ([
+      ['Accounts', 'account'], ['Contacts', 'contact'], ['Sales records', 'record'],
+      ['Engineers', 'engineer'], ['Service records', 'service_record'],
+      ['Service report links', 'service_attachment'], ['Revisions', 'revisions'],
+    ] as const)) {
+      await expect(summary.getByText(label, { exact: true }).locator('..').locator('dd')).toHaveText(String(backup.counts[key] ?? 0));
     }
   };
   const restore = async (previousGeneration: string) => {

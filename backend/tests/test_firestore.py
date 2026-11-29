@@ -530,6 +530,7 @@ def test_backup_contains_readable_entity_json_and_exact_full_history():
         assert set(source.namelist()) == {
             "manifest.json", "accounts.json", "contacts.json", "sales-records.json",
             "models.json", "sent-parts.json",
+            "engineers.json", "service-records.json", "service-attachments.json",
         }
         assert b'\n  {' in source.read("accounts.json")
         assert json.loads(source.read("accounts.json"))[0]["current"] == owner
@@ -548,6 +549,8 @@ def test_backup_retains_support_for_previous_revision_zip_format():
     )
     manifest.pop("files")
     manifest["version"] = 1
+    manifest["counts"] = {key: value for key, value in manifest["counts"].items()
+                          if key not in ("engineer", "service_record", "service_attachment")}
     manifest["checksum"] = digest({key: value for key, value in manifest.items() if key != "checksum"})
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as target:
@@ -1110,6 +1113,7 @@ def test_drive_to_firestore_migration_preserves_every_source_file_and_history(re
     assert 299 < sleep.call_args.args[0] <= 300
     assert result["counts"] == {
         "account": 1, "contact": 0, "record": 0, "model": 0, "sent_part": 0, "revisions": 2,
+        "engineer": 0, "service_record": 0, "service_attachment": 0,
     }
     assert result["sourceFilesUnchanged"] and result["sourceBackupsUnchanged"]
     assert {raw["id"]: raw for raw in repo.snapshot()[0]} == {raw["id"]: raw for raw in [owner, edited]}
@@ -1263,6 +1267,7 @@ def test_record_cleanup_lists_only_eligible_records_and_physically_reclaims_all_
     }
     assert repo.generation == generation and repo.control["entityCounts"] == {
         "account": 1, "contact": 1, "record": 2, "model": 0, "sent_part": 0,
+        "engineer": 0, "service_record": 0, "service_attachment": 0,
     }
     for record in (owner, contact, awaiting, active):
         assert repo.current(record["entityId"]) == record

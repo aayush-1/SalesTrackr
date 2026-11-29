@@ -201,12 +201,12 @@ dd {
   padding: 25px 13px 16px;
   color: #7fa395;
 }
-nav {
+nav,.service-nav {
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
-nav>a {
+nav>a,.service-nav>a {
   font-size: 12px;
   display: flex;
   align-items: center;
@@ -215,16 +215,16 @@ nav>a {
   border-radius: 7px;
   color: #bcd0c5;
 }
-nav>a:hover {
+nav>a:hover,.service-nav>a:hover {
   background: #234f42;
   color: white;
 }
-nav>a.active {
+nav>a.active,.service-nav>a.active {
   background: #d9e9b6;
   color: #21402e;
   font-weight: 650;
 }
-nav>a.active svg {
+nav>a.active svg,.service-nav>a.active svg {
   color: #365f43;
 }
 .nav-label {
@@ -2615,3 +2615,9 @@ th {
   min-width: 0;
 }
 .model-parts-notes { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 16rem; }
+.service-engineers { border: 1px solid var(--border, #e0e4e8); border-radius: 8px; padding: 16px; }
+.service-engineers label, .service-checkbox { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.service-engineers input, .service-checkbox input { width: auto; }
+.service-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.service-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.service-note + .service-note { margin-top: 18px; }

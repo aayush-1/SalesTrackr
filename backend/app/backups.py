@@ -31,9 +31,13 @@ MAX_EXPANDED = 256 * 1024 * 1024
 IDENTIFIER = re.compile(r"^[a-zA-Z0-9_-]{10,160}$")
 BACKUP_SOURCES = {"manual", "scheduled", "pre-restore", "migration"}
 BACKUP_RETENTION = 10
-BACKUP_FILES = {
+LEGACY_BACKUP_FILES = {
     "account": "accounts.json", "contact": "contacts.json", "record": "sales-records.json",
     "model": "models.json", "sent_part": "sent-parts.json",
+}
+BACKUP_FILES = {
+    **LEGACY_BACKUP_FILES, "engineer": "engineers.json", "service_record": "service-records.json",
+    "service_attachment": "service-attachments.json",
 }
 
 
@@ -57,6 +61,9 @@ def checked_revisions(revisions):
         for versions in groups.values():
             history_heads(versions)
             counts[versions[0]["entityType"]] += 1
+        from .service_records import check_service_links
+
+        check_service_links(revisions)
     except (Problem, ValidationError, ValueError, KeyError, TypeError):
         raise Problem(
             "The backup contains invalid data or incomplete history.", 422, "invalid_backup"
@@ -95,7 +102,7 @@ def archive(revisions, *, source, operation_id, actor, control):
         for kind, values in records.items()
     }
     manifest = {
-        "format": "salestrackr-backup", "version": 2, "createdAt": now(),
+        "format": "salestrackr-backup", "version": 3, "createdAt": now(),
         "source": source, "operationId": operation_id, "actor": actor,
         "generation": control["generation"], "sequence": control["sequence"],
         "counts": counts, "hashes": hashes, "dataHash": digest(hashes),
@@ -155,7 +162,7 @@ def read_archive(data):
             content = {key: value for key, value in manifest.items() if key != "checksum"}
             created_at = datetime.fromisoformat(manifest.get("createdAt", ""))
             if (
-                manifest.get("format") != "salestrackr-backup" or manifest.get("version") not in (1, 2)
+                manifest.get("format") != "salestrackr-backup" or manifest.get("version") not in (1, 2, 3)
                 or created_at.tzinfo is None or manifest.get("source") not in BACKUP_SOURCES
                 or manifest.get("checksum") != digest(content)
                 or not isinstance(manifest.get("hashes"), dict)
@@ -169,12 +176,13 @@ def read_archive(data):
                     raise ValueError("Unexpected archive entry")
                 revisions = [_json(source.read(f"revisions/{key}.json")) for key in manifest["hashes"]]
             else:
+                expected_files = BACKUP_FILES if manifest["version"] == 3 else LEGACY_BACKUP_FILES
                 if (
-                    set(names) != {"manifest.json", *BACKUP_FILES.values()}
-                    or set(manifest.get("files", {})) != set(BACKUP_FILES.values())
+                    set(names) != {"manifest.json", *expected_files.values()}
+                    or set(manifest.get("files", {})) != set(expected_files.values())
                 ):
                     raise ValueError("Unexpected archive entry")
-                for kind, name in BACKUP_FILES.items():
+                for kind, name in expected_files.items():
                     data = source.read(name)
                     if hashlib.sha256(data).hexdigest() != manifest["files"][name]:
                         raise ValueError("File checksum mismatch")
@@ -186,8 +194,14 @@ def read_archive(data):
                             raise ValueError("Entity is in the wrong backup file")
                         entities.add(value.get("entityId"))
                         revisions.extend(document_revisions(value))
+            counts = checked_revisions(revisions)
+            allowed = set(BACKUP_FILES if manifest["version"] == 3 else LEGACY_BACKUP_FILES) | {"revisions"}
             if (
-                checked_revisions(revisions) != manifest["counts"]
+                not isinstance(manifest.get("counts"), dict)
+                or not set(manifest["counts"]).issubset(allowed)
+                or not {"account", "contact", "record", "revisions"}.issubset(manifest["counts"])
+                or manifest["version"] == 3 and set(manifest["counts"]) != allowed
+                or counts != {key: manifest["counts"].get(key, 0) for key in counts}
                 or {raw["id"]: digest(raw) for raw in revisions} != manifest["hashes"]
             ):
                 raise ValueError("Count mismatch")
@@ -696,7 +710,12 @@ class BackupManager:
             "This replaces the entire live workspace; it does not merge records.",
             "Current data is backed up before the verified restore is activated.",
             "All open account, contact and sales forms must be refreshed afterwards.",
+            "Engineers, service records and report links also roll back. All service forms and pending "
+            "uploads must be reopened. Report bytes stay in Drive and cannot be recreated from this ZIP.",
         ]
+        if "service_record" not in manifest.get("counts", {}):
+            warnings.append("This older backup contains no service data; newer service entries leave "
+                            "the live workspace and are preserved in the pre-restore safety backup.")
         if manifest.get("legacy"):
             warnings.append(
                 "Legacy JSON did not record its backup time; the displayed timestamp is validation time."

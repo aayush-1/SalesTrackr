@@ -62,5 +62,10 @@ def protect_mutation(request: Request, settings: Settings):
         )
         and request.headers.get("content-type", "").split(";")[0] == "application/zip"
     )
-    if not archive_upload and "application/json" not in request.headers.get("content-type", ""):
+    from .service_files import CONTENT_PATH
+
+    service_upload = request.method == "PUT" and CONTENT_PATH.fullmatch(request.url.path)
+    if not archive_upload and not service_upload and "application/json" not in request.headers.get(
+        "content-type", "",
+    ):
         raise Problem("Send application/json.", 415, "content_type")
