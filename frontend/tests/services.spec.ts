@@ -65,6 +65,88 @@ test('service navigation follows sales pipeline and overview cards open scoped l
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
 });
 
+test('service customer picker supports prefill, keyboard search and safe machine resets', async ({ page, request }) => {
+  const identity = await (await request.get('/api/me')).json();
+  const headers = { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': identity.generation };
+  const newId = () => crypto.randomUUID().replaceAll('-', '');
+  async function save(path: string, data: object, current?: Revision<unknown>, method = 'POST') {
+    const response = await request.fetch(`/api${path}`, { method, headers, data: {
+      writeId: newId(), entityId: current?.entityId || newId(), baseRevision: current?.id || null, data,
+    } });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).revision as Revision<unknown>;
+  }
+  const prefix = `Picker customer ${Date.now()}`;
+  const firstName = `${prefix} A`, secondName = `${prefix} B`;
+  const model = await save('/models', { name: `${prefix} model` });
+  const first = await save('/accounts', { name: firstName });
+  const second = await save('/accounts', { name: secondName });
+  const machineId = newId();
+  await save(`/accounts/${first.entityId}/machines/${machineId}`, {
+    id: machineId, name: 'Customer-specific machine', modelId: model.entityId,
+  }, first, 'PUT');
+  await page.route('**/api/accounts?**', async route => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('limit', '1');
+    await route.fulfill({ response: await route.fetch({ url: url.toString() }) });
+  });
+  await page.goto(`/accounts/${first.entityId}`);
+  await page.getByRole('link', { name: 'New service record', exact: true }).click();
+  const customer = page.getByRole('combobox', { name: 'Customer *', exact: true });
+  const choices = page.getByRole('listbox', { name: 'Customers', exact: true });
+  const machine = page.getByLabel('Machine', { exact: true });
+  await expect(customer).toHaveValue(firstName);
+  await expect(page.getByLabel('Search customer', { exact: true })).toHaveCount(0);
+  await expect(page.locator('form')).not.toHaveAttribute('data-dirty', 'true');
+  await customer.click();
+  await customer.press('Escape');
+  await expect(customer).toHaveAttribute('aria-expanded', 'false');
+  await expect(customer).toHaveValue(firstName);
+  await page.getByRole('button', { name: 'Toggle customer options', exact: true }).click();
+  await choices.getByRole('option', { name: secondName, exact: true }).click();
+  await expect(customer).toHaveValue(secondName);
+  await expect(page.locator('form')).toHaveAttribute('data-dirty', 'true');
+  await customer.fill(firstName);
+  await customer.press('Enter');
+  await machine.selectOption(machineId);
+  await customer.click();
+  await choices.getByRole('option', { name: firstName, exact: true }).click();
+  await expect(machine).toHaveValue(machineId);
+
+  const writes: string[] = [];
+  page.on('request', req => {
+    if (req.method() === 'POST' && new URL(req.url()).pathname === '/api/service-records') writes.push(req.url());
+  });
+  await customer.fill(`No such customer ${prefix}`);
+  await expect(page.getByText('No matching customers.', { exact: true })).toBeVisible();
+  await expect(machine).toHaveValue('');
+  await expect(machine).toBeDisabled();
+  await page.getByRole('button', { name: 'Create service record', exact: true }).click();
+  await expect(customer).toHaveJSProperty('validationMessage', 'Choose a customer from the list.');
+  expect(writes).toHaveLength(0);
+  await expect(page).toHaveURL(/\/service-records\/new\?/);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await customer.fill(prefix.toUpperCase());
+  await expect(choices.getByRole('option')).toHaveText([firstName, secondName]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  await customer.press('ArrowDown');
+  await expect(choices.getByRole('option', { selected: true })).toHaveText(firstName);
+  await customer.press('ArrowUp');
+  await expect(choices.getByRole('option', { selected: true })).toHaveText(secondName);
+  await customer.press('Enter');
+  await expect(customer).toHaveValue(secondName);
+  await expect(choices).toHaveCount(0);
+  await expect(machine.locator('option')).toHaveText(['Common']);
+  await page.getByRole('button', { name: 'Create service record', exact: true }).click();
+  await expect(page.getByRole('heading', { name: /^SR-/ })).toBeVisible();
+  const recordId = page.url().split('/').at(-1)!;
+  const detail = await (await request.get(`/api/service-records/${recordId}/detail`)).json();
+  expect(detail.revision.data.accountId).toBe(second.entityId);
+  expect(detail.revision.data.machineId).toBeNull();
+  expect(writes).toHaveLength(1);
+});
+
 test('engineers, service stages, report retry, withdrawal and next service', async ({ page }) => {
   const suffix = Date.now(), company = `Service demo ${suffix}`, engineer = `Engineer ${suffix}`;
   await page.goto('/engineers');
@@ -79,20 +161,28 @@ test('engineers, service stages, report retry, withdrawal and next service', asy
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await expect(page.getByRole('heading', { name: company, exact: true })).toBeVisible();
   await page.goto('/service-records/new');
-  await page.getByLabel('Search customer', { exact: true }).fill(`No such customer ${suffix}`);
+  const customer = page.getByRole('combobox', { name: 'Customer *', exact: true });
+  await expect(page.getByLabel('Search customer', { exact: true })).toHaveCount(0);
+  await customer.fill(`No such customer ${suffix}`);
   await expect(page.getByText('No matching customers.', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('Customer *', { exact: true }).locator('option')).toHaveCount(1);
-  await page.getByLabel('Search customer', { exact: true }).fill(company.toUpperCase());
-  await page.getByLabel('Customer *', { exact: true }).selectOption({ label: company });
-  await page.getByLabel('Search customer', { exact: true }).fill(`No such customer ${suffix}`);
-  await expect(page.getByLabel('Customer *', { exact: true }).locator('option:checked')).toHaveText(company);
-  await page.getByLabel('Search customer', { exact: true }).fill(company);
+  await expect(page.getByRole('listbox', { name: 'Customers', exact: true }).getByRole('option')).toHaveCount(0);
+  await customer.fill(company.toUpperCase());
+  await page.getByRole('option', { name: company, exact: true }).click();
+  await expect(customer).toHaveValue(company);
+  await expect(customer).toHaveAttribute('aria-expanded', 'false');
   await page.getByLabel('Type of issue *', { exact: true }).selectOption('preventive_without_spares');
   await page.getByLabel('Service coverage *', { exact: true }).selectOption('amc');
   await page.getByRole('button', { name: 'Create service record', exact: true }).click();
   await expect(page.getByRole('heading', { name: /^SR-/ })).toBeVisible();
   const recordUrl = page.url();
   const recordId = recordUrl.split('/').at(-1)!;
+  const noteLabels = ['Issue description', 'Activities performed', 'Suggestion / next service plan', 'Customer feedback'];
+  for (const label of noteLabels) {
+    const box = page.getByRole('region', { name: label, exact: true });
+    await expect(box.getByRole('heading', { name: label, exact: true })).toBeVisible();
+    await expect(box.getByRole('button', { name: `Edit ${label}`, exact: true })).toBeVisible();
+    await expect(box.getByText('Not added', { exact: true })).toBeVisible();
+  }
   async function editField(label: string, value: string) {
     await page.getByRole('button', { name: `Edit ${label}`, exact: true }).click();
     const dialog = page.getByRole('dialog', { name: `Edit ${label}`, exact: true });
@@ -101,7 +191,11 @@ test('engineers, service stages, report retry, withdrawal and next service', asy
     await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(dialog).toHaveCount(0);
   }
-  await editField('Issue description', 'Filter needs cleaning and inspection.');
+  const issueDescription = `Filter needs cleaning and inspection.\nCheck seals and lubrication.\nReference: ${'FILTER'.repeat(60)}`;
+  await editField('Issue description', issueDescription);
+  const issueBox = page.getByRole('region', { name: 'Issue description', exact: true });
+  await expect(issueBox.locator('p')).toHaveJSProperty('textContent', issueDescription);
+  await expect(issueBox.locator('p')).toHaveCSS('white-space', 'pre-wrap');
   await editField('Activities performed', 'Preliminary inspection recorded.');
   await page.getByRole('button', { name: 'Edit Engineers on duty', exact: true }).click();
   await page.getByRole('dialog').getByRole('checkbox', { name: new RegExp(engineer) }).check();
@@ -113,21 +207,21 @@ test('engineers, service stages, report retry, withdrawal and next service', asy
     await page.getByRole('dialog').getByRole('button', { name: 'Save changes', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   }
-  await expect(page.getByText('Filter needs cleaning and inspection.', { exact: true })).toBeVisible();
+  await expect(issueBox.locator('p')).toHaveJSProperty('textContent', issueDescription);
   await page.getByRole('button', { name: 'Start service', exact: true }).click();
   await page.getByRole('button', { name: 'Confirm service stage', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Complete service', exact: true })).toBeVisible();
   await editField('Suggestion / next service plan', 'Check the filter after 30 days.');
   await page.getByRole('button', { name: 'Complete service', exact: true }).click();
   await page.getByLabel('Activities performed *', { exact: true }).fill('Cleaned, lubricated and inspected filters.');
-  await page.getByLabel('Suggestion / next service plan', { exact: true }).fill('Replace filter at next visit.');
+  await page.getByRole('dialog').getByLabel('Suggestion / next service plan', { exact: true }).fill('Replace filter at next visit.');
   await page.getByLabel('Next service date', { exact: true }).fill('2030-12-01');
   await page.getByRole('button', { name: 'Confirm service stage', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await editField('Customer feedback', 'Satisfied with the service.');
   await editField('Next service date', '2031-02-03');
   const saved = (await (await page.request.get(`/api/service-records/${recordId}/detail`)).json()).revision.data;
-  expect(saved.issueDescription).toBe('Filter needs cleaning and inspection.');
+  expect(saved.issueDescription).toBe(issueDescription);
   expect(saved.activities).toBe('Cleaned, lubricated and inspected filters.');
   expect(saved.suggestion).toBe('Replace filter at next visit.');
   expect(saved.customerFeedback).toBe('Satisfied with the service.');
@@ -179,11 +273,19 @@ test('engineers, service stages, report retry, withdrawal and next service', asy
   await page.goto(recordUrl);
   await page.getByRole('button', { name: 'Edit service', exact: true }).click();
   await expect(page.getByLabel('Machine', { exact: true })).toBeDisabled();
-  await page.getByLabel('Customer feedback', { exact: true }).fill('Machine working normally');
+  await page.getByRole('dialog').getByLabel('Customer feedback', { exact: true }).fill('Machine working normally');
   await page.getByRole('button', { name: 'Save service', exact: true }).click();
   await expect(page.getByText('Machine working normally', { exact: true }).first()).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  for (const label of noteLabels) {
+    const box = page.getByRole('region', { name: label, exact: true });
+    await box.scrollIntoViewIfNeeded();
+    const edit = await box.getByRole('button', { name: `Edit ${label}`, exact: true }).boundingBox();
+    const content = await box.locator('p').boundingBox();
+    expect(edit!.y + edit!.height).toBeLessThanOrEqual(content!.y);
+    expect(await box.evaluate(element => element.scrollWidth <= element.clientWidth)).toBeTruthy();
+  }
   await page.getByRole('button', { name: 'Discard service', exact: true }).click();
   await page.getByLabel('Reason *', { exact: true }).fill('Test record is no longer needed');
   await page.getByRole('button', { name: 'Confirm discard', exact: true }).click();
@@ -191,4 +293,5 @@ test('engineers, service stages, report retry, withdrawal and next service', asy
   for (const field of ['Issue description', 'Activities performed', 'Suggestion / next service plan', 'Customer feedback', 'Next service date', 'Type of issue', 'Service coverage', 'Engineers on duty']) {
     await expect(page.getByRole('button', { name: `Edit ${field}`, exact: true })).toHaveCount(0);
   }
+  await expect(issueBox.locator('p')).toHaveJSProperty('textContent', issueDescription);
 });

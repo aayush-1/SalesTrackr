@@ -1,4 +1,5 @@
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useId, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { RefreshContext, useResource, useSave } from '../api';
 import { Alert, Back, Completeness, Empty, Field, Loading, Modal, PageHeader, SaveButton, TrackedForm, markFormSaved } from '../components';
@@ -116,17 +117,75 @@ function ServiceTable({ rows }: { rows: Revision<ServiceRecord>[] }) {
 }
 
 export function NewServicePage() { return <ServiceGate><Back to="/service-records">Service Records</Back><PageHeader eyebrow="NEW SERVICE" title="New service record" description="Begins as a Lead. Select engineers before starting service." /><section className="panel details-panel"><ServiceEditor /></section></ServiceGate>; }
+function CustomerPicker({ id, 'aria-describedby': describedBy, value, onChange, customers, loading }: {
+  id?: string; 'aria-describedby'?: string; value: string; onChange: (value: string) => void;
+  customers: Revision<Account>[]; loading: boolean;
+}) {
+  const input = useRef<HTMLInputElement>(null), listId = useId();
+  const [open, setOpen] = useState(false), [query, setQuery] = useState<string | null>(null);
+  const [active, setActive] = useState(-1);
+  const selected = customers.find(customer => customer.entityId === value);
+  const text = query ?? selected?.data.name ?? '';
+  const matches = customers.filter(customer => customer.data.name.toLocaleLowerCase().includes((query || '').trim().toLocaleLowerCase()));
+  const choose = (customer: Revision<Account>) => {
+    // Choosing an option without typing does not emit TrackedForm's change event.
+    if (customer.entityId !== value) {
+      if (input.current?.form) input.current.form.dataset.dirty = 'true';
+      onChange(customer.entityId);
+    }
+    setQuery(null); setOpen(false); setActive(-1);
+  };
+  useEffect(() => {
+    input.current?.setCustomValidity(text && !selected ? 'Choose a customer from the list.' : '');
+  }, [text, selected]);
+  useEffect(() => { setActive(-1); }, [customers]);
+  useEffect(() => {
+    if (open && active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' });
+  }, [open, active, listId]);
+  return <div className="customer-picker">
+    <input ref={input} id={id} aria-describedby={describedBy} role="combobox" autoComplete="off"
+      aria-autocomplete="list" aria-expanded={open} aria-controls={open ? listId : undefined}
+      aria-activedescendant={open && matches[active] ? `${listId}-${active}` : undefined}
+      required maxLength={200} disabled={loading} value={text} placeholder={loading ? 'Loading customers...' : 'Select or search a customer'}
+      onFocus={() => { setOpen(true); setActive(-1); }} onClick={() => setOpen(true)}
+      onChange={event => { setQuery(event.target.value); onChange(''); setOpen(true); setActive(-1); }}
+      onBlur={() => { setOpen(false); setActive(-1); }}
+      onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+          event.preventDefault(); setOpen(true);
+          setActive(index => !matches.length ? -1 : event.key === 'ArrowDown' ? (index + 1) % matches.length
+            : index < 0 ? matches.length - 1 : (index - 1 + matches.length) % matches.length);
+        } else if (event.key === 'Enter' && open) {
+          event.preventDefault();
+          const choice = matches[active] || (matches.length === 1 ? matches[0] : undefined);
+          if (choice) choose(choice);
+        } else if (event.key === 'Escape' && open) {
+          event.preventDefault(); event.stopPropagation(); setOpen(false); setActive(-1);
+        }
+      }} />
+    <button type="button" className="customer-picker-toggle" tabIndex={-1} aria-label="Toggle customer options"
+      disabled={loading} aria-expanded={open} onPointerDown={event => event.preventDefault()} onClick={() => {
+        input.current?.focus(); setActive(-1); setOpen(!open);
+      }}><ChevronDown size={16} aria-hidden="true" /></button>
+    {open && <div className="customer-picker-menu">
+      <div id={listId} role="listbox" aria-label="Customers" className="customer-picker-options">
+        {matches.map((customer, index) => <button key={customer.entityId} id={`${listId}-${index}`} type="button" role="option"
+          tabIndex={-1} aria-selected={index === active || active === -1 && customer.entityId === value}
+          onPointerMove={() => setActive(index)} onPointerDown={event => event.preventDefault()}
+          onClick={() => choose(customer)}>{customer.data.name}</button>)}
+      </div>
+      {!matches.length && <p role="status">{query?.trim() ? 'No matching customers.' : 'No customers available.'}</p>}
+    </div>}
+  </div>;
+}
 function ServiceEditor({ row, close }: { row?: Revision<ServiceRecord>; close?: () => void }) {
   const [params] = useSearchParams(), navigate = useNavigate();
   const accounts = useDirectory<Revision<Account>>('/accounts'), engineers = useDirectory<Revision<Engineer>>('/engineers?active=all');
   const [account, setAccount] = useState(row?.data.accountId || params.get('accountId') || '');
-  const [customerSearch, setCustomerSearch] = useState('');
   const [machine, setMachine] = useState(row?.data.machineId || '');
   const [assigned, setAssigned] = useState(row?.data.engineerIds || []);
   const save = useSave<ServiceRecord>('service_record', row?.entityId, row?.id);
   const machines = accounts.items.find(a => a.entityId === account)?.data.machines || [];
-  const matchesCustomer = (customer: Revision<Account>) => customer.data.name.toLocaleLowerCase().includes(customerSearch.trim().toLocaleLowerCase());
-  const visibleAccounts = accounts.items.filter(customer => customer.entityId === account || matchesCustomer(customer));
   return <TrackedForm onSubmit={async event => {
     event.preventDefault(); const form = event.currentTarget, values = new FormData(form);
     const data = { accountId: account, machineId: machine || null, engineerIds: assigned,
@@ -135,9 +194,10 @@ function ServiceEditor({ row, close }: { row?: Revision<ServiceRecord>; close?: 
     const result = await save.save(row ? `/service-records/${row.entityId}` : '/service-records', data, row ? 'PATCH' : 'POST');
     if (result) { markFormSaved(form); if (close) close(); else navigate(`/service-records/${result.revision.entityId}`); }
   }}>{(accounts.error || engineers.error) && <Alert>{accounts.error || engineers.error}</Alert>}<div className="form-grid">
-    {!row && <Field label="Search customer" hint="Search by company name, then select a customer." wide><input type="search" value={customerSearch} onChange={e => setCustomerSearch(e.target.value)} placeholder="Type a company name..." /></Field>}
-    {!row && customerSearch.trim() && !accounts.loading && !accounts.error && !accounts.items.some(matchesCustomer) && <p className="field wide" role="status">No matching customers.</p>}
-    <Field label="Customer *" hint={row ? 'Customer is fixed after creation.' : undefined}><select required value={account} disabled={!!row || accounts.loading} onChange={e => { setAccount(e.target.value); setMachine(''); }}><option value="">Select a customer</option>{visibleAccounts.map(a => <option key={a.entityId} value={a.entityId}>{a.data.name}</option>)}</select></Field>
+    <Field label="Customer *" hint={row ? 'Customer is fixed after creation.' : undefined}>{row
+      ? <select value={account} disabled><option value="">Select a customer</option>{accounts.items.map(a => <option key={a.entityId} value={a.entityId}>{a.data.name}</option>)}</select>
+      : <CustomerPicker value={account} customers={accounts.items} loading={accounts.loading}
+        onChange={value => { setAccount(value); setMachine(''); }} />}</Field>
     <Field label="Machine" hint={row?.data.fileRoutingLocked ? 'Fixed after the first report upload is prepared.' : 'Optional; leave Common for account-wide service.'}><select value={machine} disabled={!account || row?.data.fileRoutingLocked} onChange={e => setMachine(e.target.value)}><option value="">Common</option>{machines.map(m => <option key={m.id} value={m.id}>{machineLabel(m)}</option>)}</select></Field>
     <Field label="Type of issue *"><select name="issueType" defaultValue={row?.data.issueType || 'breakdown'}>{options(serviceIssues)}</select></Field>
     <Field label="Service coverage *"><select name="coverage" defaultValue={row?.data.coverage || 'chargeable'}>{options(serviceCoverage)}</select></Field>
@@ -173,7 +233,10 @@ function ServiceDetail() {
           <div><dt className="service-field-heading">Type of issue {editField('issueType')}</dt><dd>{serviceIssues[data.issueType]}</dd></div><div><dt className="service-field-heading">Service coverage {editField('coverage')}</dt><dd>{serviceCoverage[data.coverage]}</dd></div>
           <div><dt className="service-field-heading">Engineers on duty {editField('engineerIds')}</dt><dd>{data.engineers.length ? data.engineers.map(e => <div key={e.id}>{e.name} - {engineerTypes[e.engineerType]}{resource.data!.related.engineers.find(current => current.entityId === e.id)?.data.active === false ? ' (Inactive)' : ''}</div>) : 'Unassigned'}</dd></div>
           <div><dt className="service-field-heading">Next service date {editField('nextServiceOn')}</dt><dd>{formatDate(data.nextServiceOn)}{data.nextServiceOn && <> - <Link to="/next-service">Current plans</Link></>}</dd></div>
-        </dl>{(['issueDescription', 'activities', 'suggestion', 'customerFeedback'] as const).map(field => <div key={field} className="service-note"><div className="service-field-heading"><h3>{serviceFieldLabels[field]}</h3>{editField(field)}</div><p className="pre-wrap">{data[field] || 'Not added'}</p></div>)}</section>
+        </dl>{(['issueDescription', 'activities', 'suggestion', 'customerFeedback'] as const).map(field => <section key={field} className="service-note" aria-labelledby={`service-note-${field}`}>
+          <div className="service-field-heading"><h3 id={`service-note-${field}`}>{serviceFieldLabels[field]}</h3>{editField(field)}</div>
+          <p className="pre-wrap">{data[field] || 'Not added'}</p>
+        </section>)}</section>
         <ServiceReports row={row} /><ServiceHistory id={row.entityId} />
         {!data.discarded && <div className="form-footer"><button className="button danger" onClick={() => setAction('discard')}>Discard service</button></div>}
         {editingField && !data.discarded && <Modal title={`Edit ${serviceFieldLabels[editingField]}`} onClose={() => setEditingField(null)}>
