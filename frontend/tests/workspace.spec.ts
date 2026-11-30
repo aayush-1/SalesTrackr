@@ -535,7 +535,7 @@ test('sales filters use acquisition dates and only relevant current stages', asy
   await page.goto('/view/followups');
   await expect(page.getByRole('heading', { name: 'Follow-ups', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation').getByRole('link')).toHaveText([
-    'Overview', 'All sales records', 'Accounts', 'New leads', 'Follow-ups', 'Order in hand',
+    'Overview', 'Accounts', 'All sales records', 'New leads', 'Follow-ups', 'Order in hand',
     'Dispatched', 'Delivered', 'Payment pending', 'Payment received', 'Closed', 'Feedback pending', 'Discarded',
   ]);
   await page.getByLabel('Lead acquired date', { exact: true }).selectOption('today');

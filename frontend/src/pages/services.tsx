@@ -84,29 +84,19 @@ export function ServiceRecordsPage() {
 }
 export function ServiceList({ accountId, view }: { accountId?: string; view?: ServiceView }) {
   const spec = view ? serviceViews[view] : undefined;
-  const simpleFilters = !!spec;
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [offset, setOffset] = useState(0);
   const accounts = useDirectory<Revision<Account>>(accountId ? null : '/accounts');
-  const engineers = useDirectory<Revision<Engineer>>(simpleFilters ? null : '/engineers?active=all');
   const [params] = useSearchParams();
   const customer = accountId || filters.accountId || params.get('accountId') || '';
   const machines = accounts.items.find(row => row.entityId === customer)?.data.machines || [];
-  const query = queryString({ ...filters, ...(spec ? { status: spec.status || filters.status || '', discarded: String(spec.discarded) } : {}), accountId: customer, offset: String(offset), limit: '25' });
+  const query = queryString({ ...filters, ...(spec ? { status: spec.status || '', discarded: String(spec.discarded) } : {}), accountId: customer, offset: String(offset), limit: '25' });
   const resource = useResource<Page<ServiceRecord>>(`/service-records?${query}`);
   const update = (key: string, value: string) => { setFilters(old => ({ ...old, [key]: value, ...(key === 'accountId' ? { machineId: '' } : {}) })); setOffset(0); };
   return <><section className="panel details-panel" aria-label="Service filters"><div className="form-grid">
-    {!simpleFilters && <Field label="Search service records"><input value={filters.search || ''} onChange={e => update('search', e.target.value)} /></Field>}
-    {!accountId && <Field label="Customer filter"><select value={customer} onChange={e => update('accountId', e.target.value)}><option value="">All customers</option>{accounts.items.map(row => <option key={row.entityId} value={row.entityId}>{row.data.name}</option>)}</select></Field>}
-    <Field label="Machine filter"><select value={filters.machineId || ''} onChange={e => update('machineId', e.target.value)}><option value="">All machines / Common</option><option value="common">Common</option>{machines.map(m => <option key={m.id} value={m.id}>{machineLabel(m)}</option>)}</select></Field>
-    {!simpleFilters && <><Field label="Engineer filter"><select value={filters.engineerId || ''} onChange={e => update('engineerId', e.target.value)}><option value="">All engineers</option>{engineers.items.map(row => <option key={row.entityId} value={row.entityId}>{row.data.name}{row.data.active ? '' : ' (Inactive)'}</option>)}</select></Field>
-    {([['status', 'Service stage', serviceStages], ['issueType', 'Issue filter', serviceIssues], ['coverage', 'Coverage filter', serviceCoverage]] as const).map(([key, label, values]) => <Field key={key} label={label}><select value={filters[key] || ''} onChange={e => update(key, e.target.value)}><option value="">All</option>{options(values)}</select></Field>)}
-    <Field label="Date basis"><select value={filters.dateBasis || 'created'} onChange={e => update('dateBasis', e.target.value)}><option value="created">Created</option><option value="start">Started</option><option value="finish">Finished</option></select></Field>
-    <Field label="From date"><input type="date" value={filters.start || ''} onChange={e => update('start', e.target.value)} /></Field>
-    <Field label="To date"><input type="date" value={filters.end || ''} onChange={e => update('end', e.target.value)} /></Field>
-    {!spec && <Field label="Record state"><select value={filters.discarded || 'false'} onChange={e => update('discarded', e.target.value)}><option value="false">Current records</option><option value="true">Discarded records</option></select></Field>}
-    </>}
-  </div></section>{(accounts.error || engineers.error || resource.error) && <Alert>{accounts.error || engineers.error || resource.error}</Alert>}{resource.loading && <Loading />}
+    {!accountId && <Field label="Customer"><select value={customer} onChange={e => update('accountId', e.target.value)}><option value="">All customers</option>{accounts.items.map(row => <option key={row.entityId} value={row.entityId}>{row.data.name}</option>)}</select></Field>}
+    <Field label="Machine"><select value={filters.machineId || ''} onChange={e => update('machineId', e.target.value)}><option value="">All machines / Common</option><option value="common">Common</option>{machines.map(m => <option key={m.id} value={m.id}>{machineLabel(m)}</option>)}</select></Field>
+  </div></section>{(accounts.error || resource.error) && <Alert>{accounts.error || resource.error}</Alert>}{resource.loading && <Loading />}
     {resource.data && <section className="panel"><Completeness meta={resource.data} />{resource.data.total ? <ServiceTable rows={resource.data.items} /> : <Empty title="No service records found" text="Create a service record or adjust the filters." />}
       <ServicePagination offset={offset} total={resource.data.total} change={setOffset} /></section>}</>;
 }
@@ -323,8 +313,8 @@ function NextServicePlans() {
   const update = (key: string, value: string) => { setFilters(old => ({ ...old, [key]: value, ...(key === 'accountId' ? { machineId: '' } : {}) })); setOffset(0); };
   return <><PageHeader eyebrow="SERVICE PLANNING" title="Next Service" description={`Current plans from the latest completed visit for each customer and machine. Today: ${formatDate(me.today)}.`} action={<button className="button" onClick={() => refresh()}>Refresh plans</button>} />
     <section className="panel details-panel"><div className="form-grid">
-      <Field label="Customer filter"><select value={filters.accountId || ''} onChange={e => update('accountId', e.target.value)}><option value="">All customers</option>{accounts.items.map(row => <option key={row.entityId} value={row.entityId}>{row.data.name}</option>)}</select></Field>
-      <Field label="Machine filter"><select value={filters.machineId || ''} onChange={e => update('machineId', e.target.value)}><option value="">All machines / Common</option><option value="common">Common</option>{machines.map(m => <option key={m.id} value={m.id}>{machineLabel(m)}</option>)}</select></Field>
+      <Field label="Customer"><select value={filters.accountId || ''} onChange={e => update('accountId', e.target.value)}><option value="">All customers</option>{accounts.items.map(row => <option key={row.entityId} value={row.entityId}>{row.data.name}</option>)}</select></Field>
+      <Field label="Machine"><select value={filters.machineId || ''} onChange={e => update('machineId', e.target.value)}><option value="">All machines / Common</option><option value="common">Common</option>{machines.map(m => <option key={m.id} value={m.id}>{machineLabel(m)}</option>)}</select></Field>
       <Field label="Due status"><select value={filters.due || ''} onChange={e => update('due', e.target.value)}><option value="">All scheduled plans</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="upcoming">Upcoming</option></select></Field>
       <Field label="Due from"><input type="date" value={filters.start || ''} onChange={e => update('start', e.target.value)} /></Field>
       <Field label="Due to"><input type="date" value={filters.end || ''} onChange={e => update('end', e.target.value)} /></Field>
