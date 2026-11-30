@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Revision } from '../src/types';
 
-test('service navigation follows sales pipeline and overview cards open scoped lists', async ({ page, request }) => {
+test('service navigation uses primary directories and overview cards open scoped lists', async ({ page, request }) => {
   const identity = await (await request.get('/api/me')).json();
   const headers = { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': identity.generation };
   const newId = () => crypto.randomUUID().replaceAll('-', '');
@@ -23,10 +23,40 @@ test('service navigation follows sales pipeline and overview cards open scoped l
   }
   const counts = (await (await request.get('/api/service-records/summary')).json()).counts;
   await page.goto('/');
+  const mainNavigation = page.getByRole('navigation', { name: 'Main navigation' });
   const navigation = page.getByRole('group', { name: 'Service navigation' });
+  const primaryLinks = mainNavigation.locator(':scope > a:nth-of-type(-n+6)');
+  const primaryLabels = ['Overview', 'Accounts', 'Models', 'Engineers', 'All sales records', 'All service records'];
+  await expect(primaryLinks).toHaveText(primaryLabels);
   await expect(page.locator('nav .nav-label')).toHaveText(['PIPELINE & COLLECTIONS', 'SERVICE']);
-  await expect(navigation.getByRole('link')).toHaveText(['Engineers', 'Leads', 'In progress', 'Completed', 'Discarded', 'Next service plan']);
+  await expect(navigation.getByRole('link')).toHaveText(['Leads', 'In progress', 'Completed', 'Discarded', 'Next service plan']);
   const overview = page.getByRole('region', { name: 'Your service pipeline' });
+  for (const name of ['Engineers', 'All service records', 'Next service plan']) {
+    await expect(overview.getByRole('link', { name, exact: true })).toHaveCount(0);
+  }
+  await mainNavigation.getByRole('link', { name: 'Engineers', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Engineers', exact: true })).toBeVisible();
+  await expect(mainNavigation.locator('a.active')).toHaveAttribute('href', '/engineers');
+  await mainNavigation.getByRole('link', { name: 'All service records', exact: true }).click();
+  await expect(page).toHaveURL(/\/service-records$/);
+  await expect(page.getByRole('heading', { name: 'Service Records', exact: true })).toBeVisible();
+  await expect(mainNavigation.locator('a.active')).toHaveAttribute('href', '/service-records');
+  const filters = page.getByRole('region', { name: 'Service filters' });
+  await expect(filters.locator('label')).toHaveText(['Customer', 'Machine']);
+  await expect(filters.getByRole('combobox')).toHaveCount(2);
+  await expect(filters.locator('input')).toHaveCount(0);
+  await filters.getByLabel('Customer', { exact: true }).selectOption(account.entityId);
+  const machineQuery = page.waitForRequest(req => {
+    const url = new URL(req.url());
+    return url.pathname === '/api/service-records' && url.searchParams.get('accountId') === account.entityId
+      && url.searchParams.get('machineId') === 'common';
+  });
+  await filters.getByLabel('Machine', { exact: true }).selectOption('common');
+  await machineQuery;
+  await expect(page.getByRole('table', { name: 'Service records', exact: true }).getByRole('row')).toHaveCount(4);
+  await filters.getByLabel('Customer', { exact: true }).selectOption('');
+  await expect(filters.getByLabel('Machine', { exact: true })).toHaveValue('');
+  await mainNavigation.getByRole('link', { name: 'Overview', exact: true }).click();
   const cases = [
     ['leads', 'New service leads', 'Service leads', 'lead'],
     ['in-progress', 'Services in progress', 'Services in progress', 'in_progress'],
@@ -45,24 +75,36 @@ test('service navigation follows sales pipeline and overview cards open scoped l
     await queried;
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
     await expect(navigation.locator('a.active')).toHaveAttribute('href', `/service-records/view/${view}`);
-    const filters = page.getByRole('region', { name: 'Service filters' });
-    await expect(filters.locator('label')).toHaveText(['Customer filter', 'Machine filter']);
+    await expect(filters.locator('label')).toHaveText(['Customer', 'Machine']);
     await expect(filters.getByRole('combobox')).toHaveCount(2);
     await expect(filters.locator('input')).toHaveCount(0);
-    await page.getByLabel('Customer filter', { exact: true }).selectOption(account.entityId);
+    await filters.getByLabel('Customer', { exact: true }).selectOption(account.entityId);
     await expect(page.getByRole('table', { name: 'Service records', exact: true }).getByRole('row')).toHaveCount(2);
-    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Overview', exact: true }).click();
+    await mainNavigation.getByRole('link', { name: 'Overview', exact: true }).click();
   }
   await navigation.getByRole('link', { name: 'Leads', exact: true }).click();
-  await page.getByLabel('Customer filter', { exact: true }).selectOption(account.entityId);
+  await filters.getByLabel('Customer', { exact: true }).selectOption(account.entityId);
   await navigation.getByRole('link', { name: 'In progress', exact: true }).click();
-  await expect(page.getByLabel('Customer filter', { exact: true })).toHaveValue('');
+  await expect(filters.getByLabel('Customer', { exact: true })).toHaveValue('');
   await navigation.getByRole('link', { name: 'Next service plan', exact: true }).click();
   await expect(page).toHaveURL(/\/next-service$/);
+  await expect(page.getByRole('combobox', { name: 'Customer', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Machine', exact: true })).toBeVisible();
   await page.goto('/');
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(overview.getByRole('heading', { name: 'Your service pipeline' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+  await expect(primaryLinks).toHaveText(primaryLabels);
+  await mainNavigation.getByRole('link', { name: 'All service records', exact: true }).click();
+  await expect(page).toHaveURL(/\/service-records$/);
+  await expect(page.getByRole('heading', { name: 'Service Records', exact: true })).toBeVisible();
+  await expect(filters.locator('label')).toHaveText(['Customer', 'Machine']);
+  await expect(page.locator('.app')).not.toHaveClass(/navigation-open/);
+  await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
+  await mainNavigation.getByRole('link', { name: 'Engineers', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Engineers', exact: true })).toBeVisible();
+  await expect(page.locator('.app')).not.toHaveClass(/navigation-open/);
 });
 
 test('service customer picker supports prefill, keyboard search and safe machine resets', async ({ page, request }) => {

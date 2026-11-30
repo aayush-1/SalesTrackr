@@ -57,7 +57,6 @@ function ServiceOverview() {
     {data && <><Completeness meta={data} /><div className="stats">{cards.map(([key, label, Icon, color, hint]) =>
       <Link to={`/service-records/view/${key}`} key={key} className="stat-card"><div className="stat-top"><span>{label}</span><div className={`stat-icon ${color}`}><Icon size={20} /></div></div>
         <strong>{data.counts[key]}</strong><div className="stat-bottom">{hint}<ArrowUpRight size={16} /></div></Link>)}</div></>}
-    <div className="actions"><Link to="/engineers">Engineers <ArrowRight size={15} /></Link><Link to="/service-records">All service records <ArrowRight size={15} /></Link><Link to="/next-service">Next service plan <ArrowRight size={15} /></Link></div>
   </section>;
 }
 

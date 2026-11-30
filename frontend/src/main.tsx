@@ -42,11 +42,15 @@ function Workspace({ onRefresh }: { onRefresh: () => void }) {
     value?.storageBackend === 'firestore' && (initialIdentity.current?.storageBackend !== 'firestore' ||
       initialIdentity.current.generation !== value.generation));
   const [open, setOpen] = useState(false);
+  const servicesEnabled = identity.data?.storageBackend === 'firestore';
   const nav = [
-    ['/', 'Overview', LayoutDashboard], ['/records', 'All sales records', ClipboardList],
-    ['/accounts', 'Accounts', Building2],
+    ['/', 'Overview', LayoutDashboard], ['/accounts', 'Accounts', Building2],
+    ...(identity.data?.manufacturingEnabled ? [['/models', 'Models', Layers]] as const : []),
+    ...(servicesEnabled ? [['/engineers', 'Engineers', Building2]] as const : []),
+    ['/records', 'All sales records', ClipboardList],
+    ...(servicesEnabled ? [['/service-records', 'All service records', ClipboardList]] as const : []),
     ...(identity.data?.manufacturingEnabled ? [
-      ['/models', 'Models', Layers], ['/parts-history', 'Sales History', History],
+      ['/parts-history', 'Sales History', History],
       ['/machine-parts', 'Potential Spares machine wise', PackageCheck],
       ['/order-shortages', 'Order in hand shortage', PackageCheck],
     ] as const : []),
@@ -66,8 +70,7 @@ function Workspace({ onRefresh }: { onRefresh: () => void }) {
         {nav.map(([to, title, Icon]) => <NavLink key={to} end to={to} onClick={() => setOpen(false)}><Icon size={18} />{title}</NavLink>)}
         <div className="nav-label">PIPELINE & COLLECTIONS</div>
         {pipeline.map(([view, Icon]) => <NavLink key={view} to={`/view/${view}`} onClick={() => setOpen(false)}><Icon size={17} />{views[view].title}</NavLink>)}
-        {identity.data?.storageBackend === 'firestore' && <div className="service-nav" role="group" aria-label="Service navigation"><div className="nav-label">SERVICE</div>
-          <NavLink to="/engineers" onClick={() => setOpen(false)}><Building2 size={17} />Engineers</NavLink>
+        {servicesEnabled && <div className="service-nav" role="group" aria-label="Service navigation"><div className="nav-label">SERVICE</div>
           {([['leads', Leaf], ['in-progress', ClipboardList], ['completed', CheckCheck], ['discarded', ArchiveX]] as const).map(([view, Icon]) =>
             <NavLink key={view} to={`/service-records/view/${view}`} onClick={() => setOpen(false)}><Icon size={17} />{serviceViews[view].label}</NavLink>)}
           <NavLink to="/next-service" onClick={() => setOpen(false)}><History size={17} />Next service plan</NavLink>
