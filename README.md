@@ -421,3 +421,47 @@ mock only the manufacturing read endpoints.
 The application and deployment assets are implemented. Local API/browser checks run without cloud credentials. Actual Drive access, an image build with Docker/Cloud Build, and an IAP-protected cloud deployment require your Google project and credentials and are **not** implied by local demo success. Review the local UI before deployment.
 
 The agreed scope and original implementation sequence are in [PLAN.md](PLAN.md).
+
+# Service management
+
+The Firestore-backed SalesTrackr workspace includes **Engineers**, **Service Records**
+and **Next Service**. Engineers can be Mechanical, Electrical or Both, and can be
+deactivated without removing historical assignments. Visits use existing accounts and
+optional account machines, progress from Lead to In progress to Completed, and record
+issue type, AMC/Chargeable/Complimentary coverage, activities, advice and feedback.
+These records do not change sales stages, billing or stock quantities.
+
+The Service sidebar follows Pipeline & Collections, with Engineers, Leads,
+In progress, Completed, Discarded and Next service plan. The four service-state
+lists have only customer and machine filters; Overview links to their live counts.
+New visits support customer search, and service details provide individual field
+editors without changing unrelated fields or bypassing stage/date safeguards.
+
+Next Service keeps one plan per customer/machine (Common is separate). The latest
+completed visit wins by actual finish date, completion timestamp and stable ID.
+A newer completion without a next-service date clears the older plan; reopening,
+discarding or correcting a visit recomputes it.
+
+Reports accept PDF, JPG/JPEG, PNG, DOCX and XLSX, up to **20 MiB** each. Private
+Drive folders are created under `SalesTrackr / Service Reports / Customer / Machine`
+or `Common`, with stable IDs and managed tags. Customer cannot change after creation;
+machine cannot change after the first upload reservation. Retrying an interrupted
+upload reuses its operation and file ID. Withdrawing a link never deletes the file.
+
+Backup format 3 adds `engineers.json`, `service-records.json` and
+`service-attachments.json`, including full revision history and file/folder references.
+Formats 1 and 2 remain readable. Combined recovery restores both Trackrs atomically
+and rebuilds Next Service. Older backups may contain no service data; recovery is a
+full rollback with a pre-restore safety backup, not a merge. **File bytes remain in
+Drive**: metadata backups cannot recreate permanently deleted files or lost authorization.
+
+Before deploying service management, an authorized index administrator must provision
+the service declarations in `firestore.indexes.json` and wait for them to become READY.
+`python -m scripts.service_indexes --project=PROJECT_ID` is a read-only readiness check;
+the deployment action runs it before updating Cloud Run and never grants new IAM roles.
+After service data exists, do not roll back to an application image without format-3
+and service-entity readers. Keep the existing Drive authorization and private IAP setup.
+
+Local demonstrations use the Firestore emulator and local report storage only.
+`python -m scripts.seed_service_demo` refuses any environment except its explicitly
+named, credential-free `demo-service-local` workspace; it preserves existing demo data.

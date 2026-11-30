@@ -34,6 +34,9 @@ function BackupSummary({ backup }: { backup: Backup }) {
     <div><dt>Accounts</dt><dd>{backup.counts.account}</dd></div>
     <div><dt>Contacts</dt><dd>{backup.counts.contact}</dd></div>
     <div><dt>Sales records</dt><dd>{backup.counts.record}</dd></div>
+    <div><dt>Engineers</dt><dd>{backup.counts.engineer ?? 0}</dd></div>
+    <div><dt>Service records</dt><dd>{backup.counts.service_record ?? 0}</dd></div>
+    <div><dt>Service report links</dt><dd>{backup.counts.service_attachment ?? 0}</dd></div>
     <div><dt>Revisions</dt><dd>{backup.counts.revisions}</dd></div>
     {backup.counts.products !== undefined && <div><dt>Products</dt><dd>{backup.counts.products}</dd></div>}
     {backup.counts.manufacturingRecords !== undefined && <div><dt>Manufacturing records</dt><dd>{backup.counts.manufacturingRecords}</dd></div>}
@@ -256,6 +259,7 @@ function BackupRecovery({ settings, onSettings }: { settings: BackupSettings; on
       </div>
       <p>Portable, plain ZIP archives containing JSON. {demo ? 'Created locally for preview only.' : 'Saved directly to your private Drive folder, without a browser download step.'} These archives are not encrypted; keep them private.</p>
       <p>New backups contain readable <code>accounts.json</code>, <code>contacts.json</code> and <code>sales-records.json</code>. Each includes current data and full revision history. The manifest records backup details, counts and integrity checks.</p>
+      {settings.storageBackend === 'firestore' && <p>Engineers, service records and report metadata are included in <code>engineers.json</code>, <code>service-records.json</code> and <code>service-attachments.json</code>. Next Service is rebuilt on restore. Report bytes remain in Drive: a backup cannot recreate a permanently deleted file or lost Google authorization.</p>}
       {settings.includesManufacturing && <p><strong>Both Trackrs are included.</strong> The combined ZIP contains <code>salestrackr.zip</code> and <code>producttrackr.zip</code>, with a verified shared manifest. Product data, process links, manufacturing jobs, activity history and Drive-folder links are included. Actual Drive drawings/files stay in Drive.</p>}
       {settings.includesManufacturing && <p>Separate legacy backups are left untouched. This recovery page accepts only combined backups so restoring one Trackr cannot erase the other. Existing verified product-folder connections take precedence over recovered copies.</p>}
       <dl className="backup-summary"><div><dt>Backup location</dt><dd>{settings.location}</dd></div><div><dt>Last backup</dt><dd>{dateTime(settings.lastBackupAt)}</dd></div></dl>
@@ -283,6 +287,7 @@ function BackupRecovery({ settings, onSettings }: { settings: BackupSettings; on
       <h2>Restore workspace</h2>
       <Alert tone="warning">Full rollback, not a merge. {settings.includesManufacturing ? 'BOTH SalesTrackr and ProductTrackr will be replaced: accounts, contacts, sales records, products, operations, suppliers, manufacturing jobs, folder links and all history.' : 'All current accounts, contacts, sales records and revision history will be replaced by the selected backup.'} Changes made after that backup will no longer be live.</Alert>
       <p>The server saves current state as a pre-restore recovery backup, stages and verifies the restored data, then switches the live workspace atomically. After confirmed success this page reloads to discard old forms.</p>
+      {settings.storageBackend === 'firestore' && <Alert tone="warning">Engineers, service records and report links also roll back. An older backup may contain none of them; newer entries leave the live workspace but remain in the pre-restore safety backup. Existing Drive files are never deleted.</Alert>}
       {!demo && <p>Selecting a Drive backup fetches and validates that archive on the server when you preview it. Nothing is restored until you explicitly confirm.</p>}
       <div className="form-grid restore-selection">
         <Field label={demo ? 'Choose a simulated backup' : 'Choose a Drive backup'}><select value={backupId} disabled={locked || disabled || !settings.canRestore} onChange={event => {

@@ -15,6 +15,7 @@ on:
       - 'frontend/**'
       - 'scripts/**'
       - 'producttrackr.production.json'
+      - 'firestore.indexes.json'
   workflow_dispatch:
 
 permissions:
@@ -59,6 +60,7 @@ jobs:
           .venv/bin/python -m pip install --disable-pip-version-check -e '.[dev]'
       - name: Start isolated Firestore emulator
         run: |
+          gcloud version
           gcloud emulators firestore start --host-port=127.0.0.1:8085 \
             --project=demo-salestrackr-ci --quiet > "$RUNNER_TEMP/firestore-emulator.log" 2>&1 &
           echo "FIRESTORE_EMULATOR_HOST=127.0.0.1:8085" >> "$GITHUB_ENV"
@@ -133,6 +135,8 @@ jobs:
         run: |
           gcloud auth configure-docker "${GCP_REGION}-docker.pkg.dev" --quiet
           docker push "$IMAGE"
+      - name: Require ready service-management indexes
+        run: python3 -m scripts.service_indexes --project="$GCP_PROJECT_ID"
       - name: Update the existing private service
         id: deploy
         env:

@@ -44,6 +44,7 @@ from .domain import (
     stage_change,
     today,
 )
+from .engineers import engineer_router
 from .firestore_storage import FirestoreRepository
 from .manufacturing_api import manufacturing_router
 from .queries import (
@@ -57,6 +58,8 @@ from .queries import (
 )
 from .record_cleanup import CleanupWrite, RecordCleanup
 from .sales_parts import sales_parts_router
+from .service_files import CONTENT_PATH, MAX_UPLOAD, service_files_router
+from .service_records import service_router
 from .shared_backups import ManufacturingRecoveryView, SharedBackupManager
 from .storage import DriveBackend, LocalBackend, Repository, digest
 from .timing import save_timing, timed_lock, timed_phase
@@ -153,6 +156,8 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                             "/api/backups/inspect", "/api/backups/restore",
                             "/api/manufacturing/backups/inspect", "/api/manufacturing/backups/restore",
                         )
+                        else MAX_UPLOAD
+                        if request.method == "PUT" and CONTENT_PATH.fullmatch(request.url.path)
                         else 128_000
                     )
                     parts, size = [], 0
@@ -286,6 +291,9 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
             return saved_response(result)
 
     app.include_router(sales_parts_router(repo, settings, mutate))
+    app.include_router(engineer_router(repo, settings, mutate))
+    app.include_router(service_router(repo, settings, mutate))
+    app.include_router(service_files_router(repo, settings, mutate))
 
     @app.get("/healthz")
     def health():
@@ -761,7 +769,7 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     @app.post("/api/entities/{kind}/{entity_id}/resolve")
     def resolve(kind: str, entity_id: str, body: Resolution, request: Request):
         require_kind(kind)
-        if kind == "sent_part":
+        if kind in ("sent_part", "service_attachment"):
             raise Problem("Correct delivery history through its manual entry or sales record.")
         with save_timing(kind, "resolve_conflict"), timed_lock(repo.lock):
             if indexed:

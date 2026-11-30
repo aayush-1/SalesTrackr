@@ -48,6 +48,8 @@ def view_index(control):
 
 
 def projection(revisions, heads=None):
+    from .service_records import service_projection
+
     first = revisions[0]
     heads = history_heads(revisions) if heads is None else heads
     current = [r for r in revisions if r["id"] in heads]
@@ -81,6 +83,17 @@ def projection(revisions, heads=None):
             productId=data["productId"], sourceRecordId=data.get("sourceRecordId") or "",
             sentOn=data["sentOn"], active=data["active"], source=data["source"],
         )
+    if len(current) == 1 and row["kind"] == "engineer":
+        data = current[0]["data"]
+        row.update(nameSort=data["name"].casefold(), directoryData=data)
+    if len(current) == 1 and row["kind"] == "service_record":
+        row.update(
+            **service_projection(current[0]),
+            serviceCreatedAt=min(raw["createdAt"] for raw in revisions),
+        )
+    if len(current) == 1 and row["kind"] == "service_attachment":
+        row.update(serviceRecordId=current[0]["data"]["serviceRecordId"],
+                   active=current[0]["data"]["active"], uploadedAt=current[0]["data"]["uploadedAt"])
     if len(current) == 1 and row["kind"] in ("record", "contact"):
         data = current[0]["data"]
         row.update(accountId=data["accountId"], contactId=data.get("contactId"))
@@ -521,12 +534,15 @@ class FirestoreRepository:
         from .inventory import Inventory, check_budget
         from .manufacturing_storage import ManufacturingRepository
         from .sales_parts import prepare_delivery_write
+        from .service_records import current_plan, prepare_service_write
 
         Revision.model_validate(revision)
         MODELS[revision["entityType"]].model_validate(revision["data"])
         generation = generation or self.generation
         namespace = self.namespace
         revision, deliveries, reference_checks = prepare_delivery_write(self, revision)
+        revision, service_checks = prepare_service_write(self, revision)
+        reference_checks.extend(service_checks)
         inventory = (
             Inventory(ManufacturingRepository(self.settings, client=self.client))
             if revision["entityType"] == "record" and revision["data"].get("inventoryTracked") else None
@@ -563,6 +579,33 @@ class FirestoreRepository:
             if set(old["heads"] if old else []) != set(revision["parents"]):
                 raise Problem("This record changed. Refresh before editing.", 409, "stale_edit")
             data, kind = revision["data"], revision["entityType"]
+            if kind == "service_attachment":
+                from .service_files import guard_upload
+
+                guard_upload(self, generation, control)
+            service_plans = []
+            if kind == "service_record":
+                new_row["serviceCreatedAt"] = (old or {}).get("serviceCreatedAt", revision["createdAt"])
+                targets = {new_row["serviceTarget"]}
+                if old and old.get("serviceTarget"):
+                    targets.add(old["serviceTarget"])
+                for target in targets:
+                    ref = namespace.collection("nextServicePlans").document(target)
+                    ref.get(transaction=transaction)
+                    candidates = filtered(namespace.collection("entities"), "serviceTarget", "==", target)
+                    for field, value in (
+                        ("status", "completed"), ("discarded", False), ("conflicted", False),
+                    ):
+                        candidates = filtered(candidates, field, "==", value)
+                    for field in ("finishedOn", "completedAt", "entityId"):
+                        candidates = candidates.order_by(field, direction="DESCENDING")
+                    rows = [
+                        item.to_dict() for item in candidates.limit(2).stream(transaction=transaction)
+                        if item.id != revision["entityId"]
+                    ]
+                    if target == new_row["serviceTarget"]:
+                        rows.append(new_row)
+                    service_plans.append((ref, current_plan(rows)))
             if kind in ("record", "contact"):
                 account = namespace.collection("entities").document(data["accountId"]).get(
                     transaction=transaction
@@ -622,6 +665,8 @@ class FirestoreRepository:
             metadata["hash"] = payload["hash"]
             transaction.create(version_ref, metadata)
             transaction.set(entity_ref, new_row)
+            for ref, plan in service_plans:
+                transaction.set(ref, plan or {"nextServiceOn": None})
             for ref, value in stock_writes:
                 transaction.set(ref, value)
             if stock_writes:
@@ -848,6 +893,8 @@ class FirestoreRepository:
         )
 
     def stage(self, revisions):
+        from .service_records import current_plan
+
         groups = {}
         for raw in revisions:
             groups.setdefault(raw["entityId"], []).append(raw)
@@ -873,6 +920,14 @@ class FirestoreRepository:
                 (claims if row["kind"] == "account" else model_claims).setdefault(key, set()).add(
                     row["entityId"],
                 )
+        service_groups = {}
+        for row in rows:
+            if row["kind"] == "service_record" and row.get("serviceTarget"):
+                service_groups.setdefault(row["serviceTarget"], []).append(row)
+        service_plans = {key: current_plan(values) or {"nextServiceOn": None}
+                         for key, values in service_groups.items()}
+        writes.extend((namespace.collection("nextServicePlans").document(key), value)
+                      for key, value in service_plans.items())
         writes.extend(
             (namespace.collection("accountNames").document(key), {"owners": sorted(owners)})
             for key, owners in claims.items()
@@ -896,9 +951,11 @@ class FirestoreRepository:
         actual_model_claims = {
             item.id: item.to_dict() for item in namespace.collection("modelNames").stream()
         }
+        actual_plans = {item.id: item.to_dict() for item in namespace.collection("nextServicePlans").stream()}
         expected_claims = {key: {"owners": sorted(owners)} for key, owners in claims.items()}
         if (
             actual != expected or actual_rows != {row["entityId"]: row for row in rows}
+            or actual_plans != service_plans
             or actual_claims != expected_claims
             or actual_model_claims != {
                 key: {"owners": sorted(owners)} for key, owners in model_claims.items()

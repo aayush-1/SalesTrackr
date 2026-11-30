@@ -201,12 +201,12 @@ dd {
   padding: 25px 13px 16px;
   color: #7fa395;
 }
-nav {
+nav,.service-nav {
   display: flex;
   flex-direction: column;
   gap: 3px;
 }
-nav>a {
+nav>a,.service-nav>a {
   font-size: 12px;
   display: flex;
   align-items: center;
@@ -215,16 +215,16 @@ nav>a {
   border-radius: 7px;
   color: #bcd0c5;
 }
-nav>a:hover {
+nav>a:hover,.service-nav>a:hover {
   background: #234f42;
   color: white;
 }
-nav>a.active {
+nav>a.active,.service-nav>a.active {
   background: #d9e9b6;
   color: #21402e;
   font-weight: 650;
 }
-nav>a.active svg {
+nav>a.active svg,.service-nav>a.active svg {
   color: #365f43;
 }
 .nav-label {
@@ -909,13 +909,13 @@ footer {
 .account-filters {
   margin-bottom: 24px;
 }
-.city-picker {
+.city-picker,.customer-picker {
   position: relative;
 }
-.city-picker input {
+.city-picker input,.customer-picker input {
   padding-right: 40px;
 }
-.city-picker-toggle {
+.city-picker-toggle,.customer-picker-toggle {
   position: absolute;
   top: 4px;
   right: 4px;
@@ -927,10 +927,10 @@ footer {
   background: transparent;
   color: #6b7d61;
 }
-.city-picker-toggle:hover {
+.city-picker-toggle:hover,.customer-picker-toggle:hover {
   background: #eff5e9;
 }
-.city-picker-menu {
+.city-picker-menu,.customer-picker-menu {
   position: absolute;
   top: calc(100% + 5px);
   left: 0;
@@ -942,11 +942,11 @@ footer {
   box-shadow: 0 6px 20px #1c34221a;
   overflow: hidden;
 }
-.city-picker-options {
+.city-picker-options,.customer-picker-options {
   max-height: 220px;
   overflow-y: auto;
 }
-.city-picker-options button {
+.city-picker-options button,.customer-picker-options button {
   display: block;
   width: 100%;
   padding: 10px 12px;
@@ -956,11 +956,11 @@ footer {
   background: #fff;
   overflow-wrap: anywhere;
 }
-.city-picker-options button[aria-selected=true] {
+.city-picker-options button[aria-selected=true],.customer-picker-options button[aria-selected=true] {
   background: #eff5e9;
   color: #256550;
 }
-.city-picker-menu p {
+.city-picker-menu p,.customer-picker-menu p {
   padding: 12px;
   font-size: 11px;
   line-height: 1.55;
@@ -2615,3 +2615,13 @@ th {
   min-width: 0;
 }
 .model-parts-notes { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 16rem; }
+.service-engineers { border: 1px solid var(--border, #e0e4e8); border-radius: 8px; padding: 16px; }
+.service-engineers label, .service-checkbox { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.service-engineers input, .service-checkbox input { width: auto; }
+.service-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.service-field-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.service-note { margin-top: 18px; border: 1px solid #dce2dc; border-radius: 8px; background: #fff; }
+.service-note > .service-field-heading { padding: 10px 14px; border-bottom: 1px solid #dce2dc; border-radius: 8px 8px 0 0; background: #f5f6f2; }
+.service-note h3 { margin: 0; }
+.service-note .text-button { flex-shrink: 0; }
+.service-note > p { margin: 0; padding: 14px; min-height: 96px; color: #243c38; line-height: 1.6; }

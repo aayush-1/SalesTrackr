@@ -21,7 +21,10 @@ Stage = Literal[
     "delivered",
     "closed",
 ]
-EntityType = Literal["account", "contact", "record", "model", "sent_part"]
+EntityType = Literal[
+    "account", "contact", "record", "model", "sent_part",
+    "engineer", "service_record", "service_attachment",
+]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=10000)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{10,160}$")]
@@ -435,7 +438,134 @@ def add_followup(record: RecordData, entry: FollowUp) -> RecordData:
     return RecordData.model_validate(result)
 
 
+EngineerType = Literal["mechanical", "electrical", "both"]
+ServiceStage = Literal["lead", "in_progress", "completed"]
+ServiceIssue = Literal["breakdown", "preventive_with_spares", "preventive_without_spares"]
+ServiceCoverage = Literal["amc", "chargeable", "complimentary"]
+
+
+class EngineerData(Model):
+    name: Name
+    phone: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    email: Annotated[str, StringConstraints(max_length=254)] = ""
+    engineerType: EngineerType
+    active: bool = True
+
+
+class EngineerSnapshot(Model):
+    id: Identifier
+    name: Name
+    engineerType: EngineerType
+
+
+class ServiceFields(Model):
+    accountId: Identifier
+    machineId: Identifier | None = None
+    engineerIds: list[Identifier] = Field(default_factory=list)
+    issueType: ServiceIssue
+    coverage: ServiceCoverage
+    issueDescription: Text = ""
+    activities: Text = ""
+    suggestion: Text = ""
+    nextServiceOn: date | None = None
+    customerFeedback: Text = ""
+
+    @model_validator(mode="after")
+    def distinct_engineers(self):
+        if len(set(self.engineerIds)) != len(self.engineerIds):
+            raise ValueError("Choose each engineer only once.")
+        return self
+
+
+class ServiceData(ServiceFields):
+    status: ServiceStage = "lead"
+    startOn: date | None = None
+    finishedOn: date | None = None
+    completedAt: datetime | None = None
+    machineName: Text = ""
+    engineers: list[EngineerSnapshot] = Field(default_factory=list)
+    fileRoutingLocked: bool = False
+    discarded: bool = False
+    discardNote: Text = ""
+
+    @model_validator(mode="after")
+    def journey(self):
+        if self.status != "lead" and (not self.startOn or not self.engineerIds):
+            raise ValueError("Starting service requires a start date and at least one engineer.")
+        if self.startOn and self.startOn > today():
+            raise ValueError("Actual start date cannot be in the future.")
+        if self.status == "lead" and self.startOn:
+            raise ValueError("A Lead cannot have an actual start date.")
+        if self.status == "completed":
+            if not self.finishedOn or not self.completedAt or not self.activities:
+                raise ValueError("Completing service requires a finish date and activities performed.")
+            if not self.startOn <= self.finishedOn <= today():
+                raise ValueError("Finish date must be between the start date and today.")
+            if self.completedAt.tzinfo is None:
+                raise ValueError("Completion timestamp requires a timezone.")
+        elif self.finishedOn or self.completedAt:
+            raise ValueError("Finish details require a completed service.")
+        if self.discarded != bool(self.discardNote):
+            raise ValueError("Discarding a service requires a reason.")
+        if self.machineId and not self.machineName:
+            raise ValueError("A selected machine requires its identifying snapshot.")
+        if {row.id for row in self.engineers} != set(self.engineerIds):
+            raise ValueError("Engineer snapshots must match the assigned engineers.")
+        return self
+
+
+class ServiceStageChange(Model):
+    status: ServiceStage
+    startOn: date | None = None
+    finishedOn: date | None = None
+    reason: Text = ""
+    activities: Text | None = None
+    suggestion: Text | None = None
+    nextServiceOn: date | None = None
+
+
+class ServiceAttachmentData(Model):
+    serviceRecordId: Identifier
+    accountId: Identifier
+    machineId: Identifier | None = None
+    storage: Literal["drive", "local"]
+    storageIdentity: Name
+    rootId: Identifier
+    reportsFolderId: Identifier
+    accountFolderId: Identifier
+    folderId: Identifier
+    fileId: Identifier
+    originalName: Name
+    storedName: Annotated[str, StringConstraints(min_length=1, max_length=500)]
+    mimeType: Name
+    sizeBytes: int = Field(gt=0, le=20 * 1024 * 1024)
+    sha256: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
+    pathAtUpload: Text
+    driveUrl: Text = ""
+    folderUrl: Text = ""
+    uploadedAt: datetime
+    uploadedBy: Name
+    active: bool = True
+    withdrawalReason: Text = ""
+
+    @model_validator(mode="after")
+    def file_links(self):
+        if self.uploadedAt.tzinfo is None:
+            raise ValueError("Upload timestamp requires a timezone.")
+        if self.active == bool(self.withdrawalReason):
+            raise ValueError("Withdrawing an attachment requires a reason.")
+        if self.storage == "drive" and (
+            self.driveUrl != f"https://drive.google.com/file/d/{self.fileId}/view"
+            or self.folderUrl != f"https://drive.google.com/drive/folders/{self.folderId}"
+        ):
+            raise ValueError("Invalid managed Drive links.")
+        if self.storage == "local" and (self.driveUrl or self.folderUrl):
+            raise ValueError("Local files cannot supply Drive links.")
+        return self
+
+
 MODELS = {
     "account": AccountData, "contact": ContactData, "record": RecordData,
     "model": MachineModelData, "sent_part": SentPartData,
+    "engineer": EngineerData, "service_record": ServiceData, "service_attachment": ServiceAttachmentData,
 }

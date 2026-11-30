@@ -7,7 +7,7 @@ export const labels: Record<Stage, string> = {
   new_lead: 'New lead', follow_up: 'Follow-up',
   order_received: 'Order in hand', dispatched: 'Dispatched', delivered: 'Delivered', closed: 'Closed',
 };
-export type Kind = 'account' | 'contact' | 'record' | 'model' | 'sent_part';
+export type Kind = 'account' | 'contact' | 'record' | 'model' | 'sent_part' | 'engineer' | 'service_record' | 'service_attachment';
 export interface MachineModel { name: string }
 export interface AccountMachine { id: string; name: string; modelId: string; serialNumber?: string; manufacturingYear?: number | null }
 export interface SalePart { id: string; productId: string; machineId: string | null; quantity?: number | null }
@@ -70,6 +70,7 @@ export interface Save<T> extends Detail<T> {
 export interface Me extends WorkspaceStorage { email: string; mode: 'demo' | 'production'; today: string; manufacturingEnabled?: boolean }
 export interface BackupCounts {
   account: number; contact: number; record: number; revisions: number;
+  engineer?: number; service_record?: number; service_attachment?: number;
   products?: number; manufacturingRecords?: number;
 }
 export interface Backup {
