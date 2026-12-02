@@ -1,7 +1,322 @@
 import { expect, test } from '@playwright/test';
 import type { Revision } from '../src/types';
 
-test('service navigation uses primary directories and overview cards open scoped lists', async ({ page, request }) => {
+test('next service opens in the current month calendar with List still available', async ({ page, request }) => {
+  const identity = await (await request.get('/api/me')).json();
+  await page.goto('/service/next-service');
+  const calendar = page.getByRole('button', { name: 'Month calendar', exact: true });
+  await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Month', { exact: true })).toHaveValue(identity.today.slice(0, 7));
+  await expect(page.getByRole('table', { name: `Services in ${identity.today.slice(0, 7)}`, exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await expect(calendar).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByLabel('Due from', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(calendar).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByLabel('Month', { exact: true })).toHaveValue(identity.today.slice(0, 7));
+});
+
+test('multiple planned days stay independent and can be completed, cancelled or reopened', async ({ page, request }) => {
+  const identity = await (await request.get('/api/me')).json();
+  const id = () => crypto.randomUUID().replaceAll('-', '');
+  const accountId = id(), company = `Independent plans ${Date.now()}`;
+  const headers = { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': identity.generation };
+  const account = await request.post('/api/accounts', { headers, data: {
+    entityId: accountId, writeId: id(), baseRevision: null, data: { name: company },
+  } });
+  expect(account.ok(), await account.text()).toBe(true);
+  await page.goto('/service/next-service');
+  await page.getByLabel('Customer', { exact: true }).selectOption(accountId);
+  await page.getByRole('button', { name: 'Add service plan', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Service plan', exact: true });
+  await dialog.getByRole('button', { name: 'Clear dates', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Save service plan', exact: true })).toBeDisabled();
+  await dialog.getByLabel('Calendar month', { exact: true }).fill('2032-12');
+  for (const day of [10, 11, 12]) await dialog.getByRole('button', { name: `${day} Dec 2032`, exact: true }).click();
+  await dialog.getByRole('button', { name: '10 Dec 2032', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: '10 Dec 2032', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await dialog.getByRole('button', { name: '10 Dec 2032', exact: true }).click();
+  await expect(dialog.getByRole('status')).toHaveText('3 dates selected');
+  await dialog.getByLabel('Suggestion / service plan', { exact: true }).fill('Three-day maintenance schedule');
+  const writes: object[] = [];
+  await page.route('**/api/next-service', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) { await route.fetch(); await route.abort('failed'); }
+    else await route.continue();
+  });
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: '10 Dec 2032', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Clear dates', exact: true })).toBeDisabled();
+  await expect(dialog.getByLabel('Calendar month', { exact: true })).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(2); expect(writes[1]).toEqual(writes[0]);
+  await page.unroute('**/api/next-service');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  const table = page.getByRole('table', { name: 'Next Service', exact: true });
+  await expect(table.getByRole('row')).toHaveCount(4);
+  expect((await (await request.get(`/api/service-records?accountId=${accountId}`)).json()).total).toBe(0);
+  await page.getByRole('button', { name: 'Month calendar', exact: true }).click();
+  await page.getByLabel('Month', { exact: true }).fill('2032-12');
+  for (const day of [10, 11, 12]) await expect(page.getByRole('button', { name: `${day} Dec 2032: 1 service`, exact: true })).toContainText(company);
+  await page.getByRole('button', { name: '11 Dec 2032: 1 service', exact: true }).click();
+  await table.getByRole('button', { name: 'Change date / notes', exact: true }).click();
+  await dialog.getByLabel('Next service date *', { exact: true }).fill('2032-12-14');
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(page.getByRole('button', { name: '11 Dec 2032: 0 services', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '10 Dec 2032: 1 service', exact: true }).click();
+  await table.getByRole('button', { name: 'Mark completed', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Mark completed', exact: true }).getByRole('button', { name: 'Mark completed', exact: true }).click();
+  await expect(page.getByRole('button', { name: '10 Dec 2032: 0 services', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '12 Dec 2032: 1 service', exact: true }).click();
+  await table.getByRole('button', { name: 'Cancel plan', exact: true }).click();
+  const cancel = page.getByRole('dialog', { name: 'Cancel plan', exact: true });
+  await cancel.getByLabel('Reason *', { exact: true }).fill('Customer unavailable');
+  await cancel.getByRole('button', { name: 'Cancel plan', exact: true }).click();
+  await page.getByLabel('Plan status', { exact: true }).selectOption('all');
+  await expect(page.getByRole('button', { name: '10 Dec 2032: 1 service', exact: true })).toContainText('Completed');
+  await expect(page.getByRole('button', { name: '12 Dec 2032: 1 service', exact: true })).toContainText('Cancelled');
+  await expect(page.getByRole('button', { name: '14 Dec 2032: 1 service', exact: true })).toContainText(company);
+  await table.getByRole('button', { name: 'Reopen plan', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Reopen plan', exact: true }).getByRole('button', { name: 'Reopen plan', exact: true }).click();
+  await expect(table).not.toContainText('Cancelled');
+  expect((await (await request.get(`/api/service-records?accountId=${accountId}`)).json()).total).toBe(0);
+});
+
+test('duplicate scheduled dates show a clear error without saving part of a batch', async ({ page, request }) => {
+  const identity = await (await request.get('/api/me')).json();
+  const id = () => crypto.randomUUID().replaceAll('-', '');
+  const accountId = id(), company = `Unique service plans ${Date.now()}`;
+  const headers = { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': identity.generation };
+  for (const [path, entityId, data] of [
+    ['/accounts', accountId, { name: company }],
+    ['/next-service', id(), { accountId, dates: ['2032-12-13'], suggestion: 'Original plan notes' }],
+  ] as const) {
+    const response = await request.post('/api' + path, { headers, data: {
+      entityId, writeId: id(), baseRevision: null, data,
+    } });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+  await page.goto('/service/next-service');
+  await page.getByLabel('Customer', { exact: true }).selectOption(accountId);
+  await page.getByRole('button', { name: 'Add service plan', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Service plan', exact: true });
+  await dialog.getByRole('button', { name: 'Clear dates', exact: true }).click();
+  await dialog.getByLabel('Calendar month', { exact: true }).fill('2032-12');
+  for (const day of [13, 14]) await dialog.getByRole('button', { name: `${day} Dec 2032`, exact: true }).click();
+  await dialog.getByLabel('Suggestion / service plan', { exact: true }).fill('New plan notes');
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('already scheduled');
+  await expect(dialog.getByRole('alert')).toContainText('2032-12-13');
+  await expect(dialog.getByRole('alert')).toContainText('No changes were saved');
+  const plans = (await (await request.get(`/api/next-service?accountId=${accountId}`)).json()).items;
+  expect(plans).toHaveLength(1);
+  expect(plans[0].suggestion).toBe('Original plan notes');
+  await dialog.getByRole('button', { name: '13 Dec 2032', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Next Service', exact: true }).getByRole('row')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Month calendar', exact: true }).click();
+  await page.getByLabel('Month', { exact: true }).fill('2032-12');
+  await expect(page.getByRole('button', { name: '13 Dec 2032: 1 service', exact: true })).toContainText(company);
+  await expect(page.getByRole('button', { name: '14 Dec 2032: 1 service', exact: true })).toContainText(company);
+});
+
+test('calendar date selection persists across months, protects unsaved choices and limits a batch', async ({ page, request }) => {
+  const identity = await (await request.get('/api/me')).json();
+  const id = () => crypto.randomUUID().replaceAll('-', '');
+  const accountId = id(), company = `Date picker ${Date.now()}`;
+  const response = await request.post('/api/accounts', {
+    headers: { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': identity.generation },
+    data: { entityId: accountId, writeId: id(), baseRevision: null, data: { name: company } },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.goto('/service/next-service');
+  await page.getByLabel('Customer', { exact: true }).selectOption(accountId);
+  await page.getByRole('button', { name: 'Add service plan', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Service plan', exact: true });
+  await dialog.getByLabel('Calendar month', { exact: true }).fill('2032-12');
+  const lastDay = dialog.getByRole('button', { name: '31 Dec 2032', exact: true });
+  await lastDay.focus();
+  await lastDay.press('Space');
+  await expect(lastDay).toHaveAttribute('aria-pressed', 'true');
+  const warning = page.waitForEvent('dialog').then(async confirmation => {
+    expect(confirmation.message()).toContain('Discard unsaved changes');
+    await confirmation.dismiss();
+  });
+  await dialog.getByRole('button', { name: 'Close dialog', exact: true }).click();
+  await warning;
+  await expect(lastDay).toHaveAttribute('aria-pressed', 'true');
+  await dialog.getByRole('button', { name: 'Clear dates', exact: true }).click();
+  await dialog.getByLabel('Calendar month', { exact: true }).fill('2032-01');
+  for (let day = 1; day <= 31; day++) await dialog.getByRole('button', { name: `${day} Jan 2032`, exact: true }).click();
+  await expect(dialog.getByRole('status')).toHaveText('31 dates selected');
+  await dialog.getByRole('button', { name: 'Next month', exact: true }).click();
+  const leapDay = dialog.getByRole('button', { name: '29 Feb 2032', exact: true });
+  await expect(leapDay).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Remove 31 Jan 2032', exact: true }).click();
+  await expect(leapDay).toBeEnabled();
+  await leapDay.click();
+  await expect(dialog.getByRole('status')).toHaveText('31 dates selected');
+  await expect(leapDay).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Clear dates', exact: true }).click();
+  await expect(dialog.getByRole('status')).toHaveText('0 dates selected');
+  await expect(dialog.getByRole('button', { name: 'Save service plan', exact: true })).toBeDisabled();
+  await dialog.getByLabel('Calendar month', { exact: true }).fill('2032-12');
+  await lastDay.click();
+  await dialog.getByRole('button', { name: 'Next month', exact: true }).click();
+  await expect(dialog.getByLabel('Calendar month', { exact: true })).toHaveValue('2033-01');
+  await dialog.getByRole('button', { name: '1 Jan 2033', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Previous month', exact: true }).click();
+  await expect(lastDay).toHaveAttribute('aria-pressed', 'true');
+  await dialog.getByRole('button', { name: 'Today', exact: true }).click();
+  await expect(dialog.getByLabel('Calendar month', { exact: true })).toHaveValue(identity.today.slice(0, 7));
+  await expect(dialog.getByRole('status')).toHaveText('2 dates selected');
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await dialog.getByRole('table', { name: 'Choose service dates', exact: true }).evaluate(element => element.scrollWidth <= element.clientWidth)).toBeTruthy();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  const posting = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/next-service'));
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  expect((await posting).postDataJSON().data.dates).toEqual(['2032-12-31', '2033-01-01']);
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Next Service', exact: true }).getByRole('row')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Month calendar', exact: true }).click();
+  await page.getByLabel('Month', { exact: true }).fill('2033-01');
+  await page.getByRole('button', { name: '1 Jan 2033: 1 service', exact: true }).click();
+  await page.getByRole('button', { name: 'Add service on this day', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: '1 Jan 2033', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog.getByRole('status')).toHaveText('1 date selected');
+});
+
+test('manual service dates support company/machine plans, safe retries and month/day navigation', async ({ page, request }) => {
+  const identity = await (await request.get('/api/me')).json();
+  const headers = { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': identity.generation };
+  const id = () => crypto.randomUUID().replaceAll('-', '');
+  async function write(path: string, data: object, current?: Revision<unknown>, method = 'POST') {
+    const response = await request.fetch('/api' + path, { method, headers, data: {
+      writeId: id(), entityId: current?.entityId || id(), baseRevision: current?.id || null, data,
+    } });
+    expect(response.ok(), await response.text()).toBe(true);
+    return (await response.json()).revision as Revision<unknown>;
+  }
+  const company = `Calendar customer ${Date.now()}`;
+  const model = await write('/models', { name: `Calendar model ${Date.now()}` });
+  let account = await write('/accounts', { name: company });
+  const machine = id();
+  account = await write(`/accounts/${account.entityId}/machines/${machine}`, {
+    id: machine, name: 'Calendar press', serialNumber: 'CAL-001', modelId: model.entityId,
+  }, account, 'PUT');
+  await page.goto('/service/next-service');
+  await page.getByLabel('Customer', { exact: true }).selectOption(account.entityId);
+  await page.getByRole('button', { name: 'Add service plan', exact: true }).click();
+  let dialog = page.getByRole('dialog', { name: 'Service plan', exact: true });
+  await expect(dialog.getByRole('combobox', { name: 'Customer *', exact: true })).toHaveValue(company);
+  await dialog.getByRole('button', { name: 'Clear dates', exact: true }).click();
+  await dialog.getByLabel('Calendar month', { exact: true }).fill('2032-02');
+  await dialog.getByRole('button', { name: '29 Feb 2032', exact: true }).click();
+  await dialog.getByLabel('Suggestion / service plan', { exact: true }).fill('Company-wide inspection');
+  const writes: object[] = [];
+  await page.route('**/api/next-service', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) { await route.fetch(); await route.abort('failed'); }
+    else await route.continue();
+  });
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]).toEqual(writes[0]);
+  await page.unroute('**/api/next-service');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  const table = page.getByRole('table', { name: 'Next Service', exact: true });
+  await expect(table).toContainText('Company-wide inspection');
+  await expect(table.locator('a[href^="/service/records/"]')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add service plan', exact: true }).click();
+  dialog = page.getByRole('dialog', { name: 'Service plan', exact: true });
+  await dialog.getByLabel('Machine', { exact: true }).selectOption(machine);
+  await dialog.getByRole('button', { name: 'Clear dates', exact: true }).click();
+  await dialog.getByLabel('Calendar month', { exact: true }).fill('2032-02');
+  await dialog.getByRole('button', { name: '29 Feb 2032', exact: true }).click();
+  await dialog.getByLabel('Suggestion / service plan', { exact: true }).fill('Check press bearings');
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(table.getByRole('row')).toHaveCount(3);
+  await page.getByLabel('Machine', { exact: true }).selectOption('common');
+  await expect(table.getByRole('row')).toHaveCount(2);
+  await page.getByLabel('Machine', { exact: true }).selectOption('');
+  await page.getByRole('button', { name: 'Month calendar', exact: true }).click();
+  await page.getByLabel('Month', { exact: true }).fill('2032-02');
+  const leapDay = page.getByRole('button', { name: /29.*2 services/ });
+  await expect(leapDay).toContainText(company);
+  await expect(leapDay).toContainText('Calendar press - CAL-001');
+  await leapDay.click();
+  await expect(table.getByRole('row')).toHaveCount(3);
+  await table.getByRole('row').filter({ hasText: 'Common' }).getByRole('button', { name: 'Change date / notes', exact: true }).click();
+  dialog = page.getByRole('dialog', { name: 'Service plan', exact: true });
+  await dialog.getByLabel('Next service date *', { exact: true }).fill('2032-03-01');
+  await dialog.getByRole('button', { name: 'Save service plan', exact: true }).click();
+  await expect(page.getByRole('button', { name: /29.*1 service$/ })).toContainText('Calendar press');
+  await page.getByRole('button', { name: 'Next month', exact: true }).click();
+  await expect(page.getByLabel('Month', { exact: true })).toHaveValue('2032-03');
+  await expect(table).toContainText('Company-wide inspection');
+  await page.getByRole('button', { name: 'Previous month', exact: true }).click();
+  await expect(page.getByLabel('Month', { exact: true })).toHaveValue('2032-02');
+  await page.getByRole('button', { name: /29.*1 service$/ }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
+  await expect(page.getByRole('region', { name: 'Selected day services', exact: true })).toContainText('Check press bearings');
+  await table.getByRole('button', { name: 'Cancel plan', exact: true }).click();
+  const removal = page.getByRole('dialog', { name: 'Cancel plan', exact: true });
+  await removal.getByLabel('Reason *', { exact: true }).fill('Customer changed the maintenance schedule');
+  await removal.getByRole('button', { name: 'Cancel plan', exact: true }).click();
+  await expect(removal).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /29.*0 services/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Today', exact: true }).click();
+  await expect(page.getByLabel('Month', { exact: true })).toHaveValue(identity.today.slice(0, 7));
+});
+
+test('month calendar loads every page and rejects a changing snapshot', async ({ page }) => {
+  let changed = false;
+  const offsets: number[] = [];
+  await page.route('**/api/next-service?**', async route => {
+    const url = new URL(route.request().url()), offset = Number(url.searchParams.get('offset') || 0);
+    const month = url.searchParams.get('start');
+    const rows = month === '2032-02-01' ? Array.from({ length: 201 }, (_, index) => ({
+      entityId: `calendar-plan-${index}`, accountId: `calendar-account-${index}`, accountName: `Calendar visit ${index + 1}`,
+      machineId: '', machineName: '', nextServiceOn: '2032-02-29', finishedOn: null, suggestion: '',
+      status: 'scheduled', revisionId: `calendar-revision-${index}`, due: 'upcoming',
+    })) : [];
+    if (rows.length) offsets.push(offset);
+    await route.fulfill({ json: { items: rows.slice(offset, offset + Number(url.searchParams.get('limit') || 25)),
+      total: rows.length, generation: 'calendar-generation', sequence: changed && offset ? 2 : 1, complete: true, conflictCount: 0 } });
+  });
+  await page.goto('/service/next-service');
+  await page.getByRole('button', { name: 'Month calendar', exact: true }).click();
+  await page.getByLabel('Month', { exact: true }).fill('2032-02');
+  const day = page.getByRole('button', { name: /29.*201 services/ });
+  await expect(day).toContainText('+198 more');
+  await day.click();
+  await expect(page.getByRole('table', { name: 'Next Service', exact: true }).getByRole('row')).toHaveCount(202);
+  expect(offsets).toEqual([0, 200]);
+  await page.getByLabel('Month', { exact: true }).fill('2032-12');
+  await page.getByRole('button', { name: 'Next month', exact: true }).click();
+  await expect(page.getByLabel('Month', { exact: true })).toHaveValue('2033-01');
+  changed = true;
+  await page.getByLabel('Month', { exact: true }).fill('2032-02');
+  await expect(page.getByRole('alert')).toContainText('Service plans changed while loading the calendar');
+  await expect(page.getByRole('table', { name: 'Next Service', exact: true })).toHaveCount(0);
+  changed = false;
+  await page.getByRole('button', { name: 'Refresh plans', exact: true }).click();
+  await expect(day).toBeVisible();
+});
+
+test('ServiceTrackr separates service navigation, overview and shared Settings', async ({ page, request }) => {
   const identity = await (await request.get('/api/me')).json();
   const headers = { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': identity.generation };
   const newId = () => crypto.randomUUID().replaceAll('-', '');
@@ -22,25 +337,37 @@ test('service navigation uses primary directories and overview cards open scoped
     if (status === 'discarded') await save(`${base}/discard`, { reason: 'Sample duplicate' }, row);
   }
   const counts = (await (await request.get('/api/service-records/summary')).json()).counts;
+  async function switchWorkspace(name: string) {
+    await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
+    await page.getByRole('group', { name: 'Available workspaces' }).getByRole('link', { name: new RegExp(`^${name}`) }).click();
+  }
   await page.goto('/');
-  const mainNavigation = page.getByRole('navigation', { name: 'Main navigation' });
-  const navigation = page.getByRole('group', { name: 'Service navigation' });
-  const primaryLinks = mainNavigation.locator(':scope > a:nth-of-type(-n+6)');
-  const primaryLabels = ['Overview', 'Accounts', 'Models', 'Engineers', 'All sales records', 'All service records'];
+  const salesNavigation = page.getByRole('navigation', { name: 'Main navigation' });
+  await expect(salesNavigation.locator(':scope > a:nth-of-type(-n+4)')).toHaveText(['Overview', 'Accounts', 'Models', 'All sales records']);
+  await expect(salesNavigation.getByRole('link', { name: 'Engineers', exact: true })).toHaveCount(0);
+  await expect(salesNavigation.getByRole('link', { name: 'All service records', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Your service pipeline' })).toHaveCount(0);
+  await switchWorkspace('ServiceTrackr');
+  await expect(page).toHaveURL(/\/service$/);
+  await expect(page.getByRole('heading', { name: 'Service overview', exact: true })).toBeVisible();
+  await expect(salesNavigation).toHaveCount(0);
+  const navigation = page.getByRole('navigation', { name: 'Service navigation' });
+  const primaryLinks = navigation.locator(':scope > a:nth-of-type(-n+3)');
+  const primaryLabels = ['Overview', 'Engineers', 'All service records'];
   await expect(primaryLinks).toHaveText(primaryLabels);
-  await expect(page.locator('nav .nav-label')).toHaveText(['PIPELINE & COLLECTIONS', 'SERVICE']);
-  await expect(navigation.getByRole('link')).toHaveText(['Leads', 'In progress', 'Completed', 'Discarded', 'Next service plan']);
+  await expect(page.locator('nav .nav-label')).toHaveText(['SERVICE PIPELINE']);
+  await expect(navigation.getByRole('link')).toHaveText([...primaryLabels, 'Leads', 'In progress', 'Completed', 'Discarded', 'Next service plan']);
   const overview = page.getByRole('region', { name: 'Your service pipeline' });
   for (const name of ['Engineers', 'All service records', 'Next service plan']) {
     await expect(overview.getByRole('link', { name, exact: true })).toHaveCount(0);
   }
-  await mainNavigation.getByRole('link', { name: 'Engineers', exact: true }).click();
+  await navigation.getByRole('link', { name: 'Engineers', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Engineers', exact: true })).toBeVisible();
-  await expect(mainNavigation.locator('a.active')).toHaveAttribute('href', '/engineers');
-  await mainNavigation.getByRole('link', { name: 'All service records', exact: true }).click();
-  await expect(page).toHaveURL(/\/service-records$/);
+  await expect(navigation.locator('a.active')).toHaveAttribute('href', '/service/engineers');
+  await navigation.getByRole('link', { name: 'All service records', exact: true }).click();
+  await expect(page).toHaveURL(/\/service\/records$/);
   await expect(page.getByRole('heading', { name: 'Service Records', exact: true })).toBeVisible();
-  await expect(mainNavigation.locator('a.active')).toHaveAttribute('href', '/service-records');
+  await expect(navigation.locator('a.active')).toHaveAttribute('href', '/service/records');
   const filters = page.getByRole('region', { name: 'Service filters' });
   await expect(filters.locator('label')).toHaveText(['Customer', 'Machine']);
   await expect(filters.getByRole('combobox')).toHaveCount(2);
@@ -56,7 +383,7 @@ test('service navigation uses primary directories and overview cards open scoped
   await expect(page.getByRole('table', { name: 'Service records', exact: true }).getByRole('row')).toHaveCount(4);
   await filters.getByLabel('Customer', { exact: true }).selectOption('');
   await expect(filters.getByLabel('Machine', { exact: true })).toHaveValue('');
-  await mainNavigation.getByRole('link', { name: 'Overview', exact: true }).click();
+  await navigation.getByRole('link', { name: 'Overview', exact: true }).click();
   const cases = [
     ['leads', 'New service leads', 'Service leads', 'lead'],
     ['in-progress', 'Services in progress', 'Services in progress', 'in_progress'],
@@ -74,37 +401,116 @@ test('service navigation uses primary directories and overview cards open scoped
     await card.click();
     await queried;
     await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
-    await expect(navigation.locator('a.active')).toHaveAttribute('href', `/service-records/view/${view}`);
+    await expect(navigation.locator('a.active')).toHaveAttribute('href', `/service/records/view/${view}`);
     await expect(filters.locator('label')).toHaveText(['Customer', 'Machine']);
     await expect(filters.getByRole('combobox')).toHaveCount(2);
     await expect(filters.locator('input')).toHaveCount(0);
     await filters.getByLabel('Customer', { exact: true }).selectOption(account.entityId);
     await expect(page.getByRole('table', { name: 'Service records', exact: true }).getByRole('row')).toHaveCount(2);
-    await mainNavigation.getByRole('link', { name: 'Overview', exact: true }).click();
+    await navigation.getByRole('link', { name: 'Overview', exact: true }).click();
   }
   await navigation.getByRole('link', { name: 'Leads', exact: true }).click();
   await filters.getByLabel('Customer', { exact: true }).selectOption(account.entityId);
   await navigation.getByRole('link', { name: 'In progress', exact: true }).click();
   await expect(filters.getByLabel('Customer', { exact: true })).toHaveValue('');
   await navigation.getByRole('link', { name: 'Next service plan', exact: true }).click();
-  await expect(page).toHaveURL(/\/next-service$/);
+  await expect(page).toHaveURL(/\/service\/next-service$/);
   await expect(page.getByRole('combobox', { name: 'Customer', exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Machine', exact: true })).toBeVisible();
-  await page.goto('/');
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('tabpanel')).toContainText('ServiceTrackr shares SalesTrackr');
+  await switchWorkspace('ProductTrackr');
+  await expect(page.getByRole('heading', { name: 'Every job. One clear next step.', exact: true })).toBeVisible();
+  await expect(navigation).toHaveCount(0);
+  await switchWorkspace('ServiceTrackr');
+  await expect(page.getByRole('heading', { name: 'Service overview', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(overview.getByRole('heading', { name: 'Your service pipeline' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
   await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
   await expect(primaryLinks).toHaveText(primaryLabels);
-  await mainNavigation.getByRole('link', { name: 'All service records', exact: true }).click();
-  await expect(page).toHaveURL(/\/service-records$/);
+  await navigation.getByRole('link', { name: 'All service records', exact: true }).click();
+  await expect(page).toHaveURL(/\/service\/records$/);
   await expect(page.getByRole('heading', { name: 'Service Records', exact: true })).toBeVisible();
   await expect(filters.locator('label')).toHaveText(['Customer', 'Machine']);
   await expect(page.locator('.app')).not.toHaveClass(/navigation-open/);
   await page.getByRole('button', { name: 'Open navigation', exact: true }).click();
-  await mainNavigation.getByRole('link', { name: 'Engineers', exact: true }).click();
+  await navigation.getByRole('link', { name: 'Engineers', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Engineers', exact: true })).toBeVisible();
   await expect(page.locator('.app')).not.toHaveClass(/navigation-open/);
+  await switchWorkspace('SalesTrackr');
+  await expect(page.getByRole('heading', { name: 'A clear view of your sales.', exact: true })).toBeVisible();
+  await expect(navigation).toHaveCount(0);
+  await switchWorkspace('ServiceTrackr');
+  await expect(page.getByRole('heading', { name: 'Service overview', exact: true })).toBeVisible();
+});
+
+test('legacy service links preserve customer context and open the same shared Settings', async ({ page, request }) => {
+  const identity = await (await request.get('/api/me')).json();
+  const headers = { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': identity.generation };
+  const newId = () => crypto.randomUUID().replaceAll('-', '');
+  const accountId = newId(), recordId = newId(), customerName = `Service links ${Date.now()}`;
+  const account = await request.post('/api/accounts', { headers, data: {
+    writeId: newId(), entityId: accountId, baseRevision: null, data: { name: customerName },
+  } });
+  expect(account.ok(), await account.text()).toBe(true);
+  const record = await request.post('/api/service-records', { headers, data: {
+    writeId: newId(), entityId: recordId, baseRevision: null,
+    data: { accountId, issueType: 'breakdown', coverage: 'amc' },
+  } });
+  expect(record.ok(), await record.text()).toBe(true);
+  for (const [from, to] of [
+    ['/engineers', '/service/engineers'],
+    ['/service-records', '/service/records'],
+    ['/service-records/view/leads', '/service/records/view/leads'],
+    [`/service-records/${recordId}`, `/service/records/${recordId}`],
+    ['/next-service', '/service/next-service'],
+    ['/service-records/new', '/service/records/new'],
+  ]) {
+    const suffix = `?accountId=${accountId}#saved-link`;
+    await page.goto(from + suffix);
+    await expect(page).toHaveURL(new URL(to + suffix, page.url()).href);
+    await expect(page.getByRole('button', { name: 'Switch workspace', exact: true })).toContainText('ServiceTrackr');
+  }
+  await expect(page.getByRole('combobox', { name: 'Customer *', exact: true })).toHaveValue(customerName);
+  await page.goto(`/accounts/${accountId}`);
+  await expect(page.getByRole('region', { name: 'Service filters' })).toHaveCount(0);
+  await page.getByRole('link', { name: 'View service history', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/service/records\\?accountId=${accountId}$`));
+  const customer = page.getByRole('combobox', { name: 'Customer', exact: true });
+  await expect(customer).toHaveValue(accountId);
+  await expect(page.getByRole('table', { name: 'Service records', exact: true }).getByRole('row')).toHaveCount(2);
+  const unscoped = page.waitForRequest(req => {
+    const url = new URL(req.url());
+    return url.pathname === '/api/service-records' && !url.searchParams.has('accountId');
+  });
+  await customer.selectOption('');
+  await unscoped;
+  await expect(customer).toHaveValue('');
+  await page.goto('/service/settings?tab=backup#shared');
+  await expect(page).toHaveURL(/\/settings\?tab=backup#shared$/);
+  await expect(page.getByRole('tab', { name: 'Backup and recovery', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByText('All three Trackrs are included.', { exact: true })).toBeVisible();
+  await page.goto('/service/unknown-page');
+  await expect(page.getByRole('heading', { name: 'ServiceTrackr page not found', exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Return to ServiceTrackr', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Service overview', exact: true })).toBeVisible();
+});
+
+test('switching out of ServiceTrackr protects an unsaved service form', async ({ page }) => {
+  await page.goto('/service/records/new');
+  await page.getByLabel('Issue description', { exact: true }).fill('Keep this service draft.');
+  await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
+  const sales = page.getByRole('group', { name: 'Available workspaces' }).getByRole('link', { name: /^SalesTrackr/ });
+  page.once('dialog', dialog => dialog.dismiss());
+  await sales.click();
+  await expect(page).toHaveURL(/\/service\/records\/new$/);
+  await expect(page.getByLabel('Issue description', { exact: true })).toHaveValue('Keep this service draft.');
+  page.once('dialog', dialog => dialog.accept());
+  await sales.click();
+  await expect(page.getByRole('heading', { name: 'A clear view of your sales.', exact: true })).toBeVisible();
 });
 
 test('service customer picker supports prefill, keyboard search and safe machine resets', async ({ page, request }) => {
@@ -166,7 +572,7 @@ test('service customer picker supports prefill, keyboard search and safe machine
   await page.getByRole('button', { name: 'Create service record', exact: true }).click();
   await expect(customer).toHaveJSProperty('validationMessage', 'Choose a customer from the list.');
   expect(writes).toHaveLength(0);
-  await expect(page).toHaveURL(/\/service-records\/new\?/);
+  await expect(page).toHaveURL(/\/service\/records\/new\?/);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await customer.fill(prefix.toUpperCase());
@@ -191,7 +597,7 @@ test('service customer picker supports prefill, keyboard search and safe machine
 
 test('engineers, service stages, report retry, withdrawal and next service', async ({ page }) => {
   const suffix = Date.now(), company = `Service demo ${suffix}`, engineer = `Engineer ${suffix}`;
-  await page.goto('/engineers');
+  await page.goto('/service/engineers');
   await page.getByRole('button', { name: 'Add engineer', exact: true }).click();
   await page.getByLabel('Engineer name *', { exact: true }).fill(engineer);
   await page.getByLabel('Phone *', { exact: true }).fill('555-0100');
@@ -202,7 +608,7 @@ test('engineers, service stages, report retry, withdrawal and next service', asy
   await page.getByLabel('Company name *', { exact: true }).fill(company);
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await expect(page.getByRole('heading', { name: company, exact: true })).toBeVisible();
-  await page.goto('/service-records/new');
+  await page.goto('/service/records/new');
   const customer = page.getByRole('combobox', { name: 'Customer *', exact: true });
   await expect(page.getByLabel('Search customer', { exact: true })).toHaveCount(0);
   await customer.fill(`No such customer ${suffix}`);
@@ -304,14 +710,19 @@ test('engineers, service stages, report retry, withdrawal and next service', asy
   await expect(page.getByText('No reports attached.', { exact: true })).toBeVisible();
   await page.getByRole('checkbox', { name: 'Show withdrawn reports' }).check();
   await expect(reports).toContainText('Withdrawn: Superseded scan');
-  await page.goto('/next-service');
+  await page.goto('/service/next-service');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
   await expect(page.getByRole('table', { name: 'Next Service', exact: true })).toContainText(company);
   await page.goto(recordUrl);
   await editField('Next service date', '');
   const cleared = (await (await page.request.get(`/api/service-records/${recordId}/detail`)).json()).revision.data;
   expect(cleared).toEqual({ ...saved, nextServiceOn: null, fileRoutingLocked: true });
-  await page.goto('/next-service');
-  await expect(page.getByRole('table', { name: 'Next Service', exact: true }).getByRole('row').filter({ hasText: company })).toHaveCount(0);
+  await page.goto('/service/next-service');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  const preservedPlans = page.getByRole('table', { name: 'Next Service', exact: true }).getByRole('row').filter({ hasText: company });
+  await expect(preservedPlans).toHaveCount(2);
+  await expect(preservedPlans.filter({ hasText: '1 Dec 2030' })).toHaveCount(1);
+  await expect(preservedPlans.filter({ hasText: '3 Feb 2031' })).toHaveCount(1);
   await page.goto(recordUrl);
   await page.getByRole('button', { name: 'Edit service', exact: true }).click();
   await expect(page.getByLabel('Machine', { exact: true })).toBeDisabled();

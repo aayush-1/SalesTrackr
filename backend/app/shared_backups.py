@@ -337,8 +337,12 @@ class SharedBackupManager(BackupManager):
                 "Both current workspaces are backed up and restored datasets verified before activation.",
                 "Both workspaces switch together; all old forms must be reloaded.",
                 "Drive drawings and files are not inside the ZIP and are never deleted by recovery.",
-                "Engineers, service records and report links roll back to this backup; older backups "
-                "may contain none. Next Service is rebuilt from the restored completed services.",
+                "Engineers, service records, service plans and report links roll back to this backup; "
+                "older backups may contain none. Next Service is rebuilt from restored plans. "
+                "Older visible next-service dates become independent plans without changing visit history; "
+                "restored plan counts may exceed the original archive counts.",
+                "Duplicate scheduled plans for the same customer, machine and date are consolidated. "
+                "The oldest plan stays scheduled; extras are cancelled with notes and history retained.",
             ],
         }
 
@@ -402,7 +406,12 @@ class SharedBackupManager(BackupManager):
                 f"pre-restore-{digest(write_id)}", actor, source="pre-restore",
                 prune=False, restore_write_id=write_id,
             )
-            sales_target, sales_stats = self.repo.sales.stage(values["sales"])
+            with zipfile.ZipFile(io.BytesIO(data)) as outer:
+                with zipfile.ZipFile(io.BytesIO(outer.read("salestrackr.zip"))) as sales_zip:
+                    sales_version = _json(sales_zip.read("manifest.json"))["version"]
+            sales_target, sales_stats = self.repo.sales.stage(
+                values["sales"], legacy_service_plans=sales_version < 5,
+            )
             product_target, product_stats = self.repo.products.stage(values["manufacturing"])
 
             @firestore.transactional

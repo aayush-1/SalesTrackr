@@ -1,6 +1,6 @@
-"""Revisioned service work and one current next-service plan per customer/machine."""
+"""Revisioned service work and independent daily service plans."""
 
-from datetime import date
+from datetime import date, datetime
 
 from fastapi import APIRouter, Query, Request
 
@@ -10,6 +10,10 @@ from .domain import (
     Problem,
     ServiceData,
     ServiceFields,
+    ServicePlanData,
+    ServicePlanFields,
+    ServicePlansCreate,
+    ServicePlanStatusChange,
     ServiceStageChange,
     Write,
     now,
@@ -20,6 +24,19 @@ from .storage import digest
 
 def target_key(account_id, machine_id):
     return digest([account_id, machine_id or ""])
+
+
+def manual_plan_id(account_id, machine_id):
+    return "service-plan-" + target_key(account_id, machine_id)
+
+
+def manual_plan_projection(raw):
+    data = raw["data"]
+    return {
+        **data, "machineId": data.get("machineId") or "",
+        "serviceTarget": target_key(data["accountId"], data.get("machineId")),
+        "plannedAt": raw["createdAt"],
+    }
 
 
 def service_projection(raw):
@@ -40,9 +57,22 @@ def service_projection(raw):
 def current_plan(rows):
     eligible = [row for row in rows if row.get("status") == "completed"
                 and not row.get("discarded") and not row.get("conflicted")]
-    if not eligible:
+    row = max(eligible, key=lambda value: (
+        value["finishedOn"], value["completedAt"], value["entityId"],
+    )) if eligible else None
+    manual = next((value for value in rows if value.get("kind") == "service_plan"
+                   and value.get("active") and not value.get("conflicted")), None)
+    if manual and (not row or datetime.fromisoformat(manual["plannedAt"])
+                   > datetime.fromisoformat(row["completedAt"])):
+        return {
+            **{key: manual.get(key) for key in (
+                "entityId", "accountId", "machineId", "machineName", "nextServiceOn", "suggestion",
+            )},
+            "finishedOn": row["finishedOn"] if row else None,
+            "source": "manual", "revisionId": manual["heads"][0],
+        }
+    if not row:
         return None
-    row = max(eligible, key=lambda value: (value["finishedOn"], value["completedAt"], value["entityId"]))
     return {key: row.get(key) for key in (
         "entityId", "accountId", "machineId", "machineName", "finishedOn", "nextServiceOn", "suggestion",
     )}
@@ -50,7 +80,7 @@ def current_plan(rows):
 
 def prepare_service_write(repo, revision):
     kind, data = revision["entityType"], revision["data"]
-    if kind not in ("service_record", "service_attachment"):
+    if kind not in ("service_record", "service_attachment", "service_plan"):
         return revision, []
     checks = []
 
@@ -69,6 +99,17 @@ def prepare_service_write(repo, revision):
             raise Problem("The service file destination changed.", 409, "reference_changed")
         return revision, checks
     account = reference(data["accountId"], "account")
+    if kind == "service_plan":
+        if old and (old["accountId"], old.get("machineId")) != (data["accountId"], data.get("machineId")):
+            raise Problem("Customer and machine are fixed for a plan. Cancel it and add a new plan.")
+        machine = next((m for m in account.get("machines", []) if m["id"] == data.get("machineId")), None)
+        if data.get("machineId") and not machine:
+            raise Problem("Choose a machine belonging to this customer.")
+        return {**revision, "data": {
+            **data, "machineName": " - ".join(filter(None, (
+                machine["name"], machine.get("serialNumber"),
+            ))) if machine else "",
+        }}, checks
     if old:
         if old["discarded"]:
             raise Problem("Discarded service records are read-only.", 409, "discarded_record")
@@ -113,7 +154,7 @@ def check_service_links(revisions):
     for rows in current.values():
         for row in rows:
             data, kind = row["data"], row["entityType"]
-            if kind not in ("service_record", "service_attachment"):
+            if kind not in ("service_record", "service_attachment", "service_plan"):
                 continue
             accounts = current.get(data["accountId"], [])
             if not accounts or any(account["entityType"] != "account" for account in accounts):
@@ -127,7 +168,7 @@ def check_service_links(revisions):
                 if any(not current.get(key) or current[key][0]["entityType"] != "engineer"
                        for key in data["engineerIds"]):
                     raise ValueError("A service refers to a missing engineer.")
-            else:
+            elif kind == "service_attachment":
                 services = current.get(data["serviceRecordId"], [])
                 if not services or any(
                     service["entityType"] != "service_record"
@@ -332,9 +373,35 @@ def service_router(repo, settings, mutate):
                     related["errors"].append(error.message)
             return {"revision": display(row), "related": related, **repo.metadata()}
 
+    @router.post("/next-service")
+    def create_plans(body: Write[ServicePlansCreate], request: Request):
+        ready()
+        return mutate("service_plan", body, "create_service_plans", request,
+                      lambda _: ServicePlanData(
+                          accountId=body.data.accountId, machineId=body.data.machineId,
+                          nextServiceOn=body.data.dates[0], suggestion=body.data.suggestion,
+                      ), create=True)
+
+    @router.patch("/next-service/{entity_id}")
+    def edit_plan(entity_id: Identifier, body: Write[ServicePlanFields], request: Request):
+        ready()
+        check_id(entity_id, body)
+        return mutate("service_plan", body, "edit_service_plan", request,
+                      lambda old: ServicePlanData.model_validate({**old, **body.data.model_dump()}))
+
+    @router.post("/next-service/{entity_id}/status")
+    def plan_status(entity_id: Identifier, body: Write[ServicePlanStatusChange], request: Request):
+        ready()
+        check_id(entity_id, body)
+        return mutate("service_plan", body, "service_plan_status", request,
+                      lambda old: ServicePlanData.model_validate({
+                          **old, "active": body.data.status == "scheduled",
+                          "completedOn": today() if body.data.status == "completed" else None,
+                      }))
+
     @router.get("/next-service")
     def next_service(
-        accountId: str = "", machineId: str = "", due: str = "",
+        accountId: str = "", machineId: str = "", due: str = "", status: str = "scheduled",
         start: date | None = None, end: date | None = None,
         offset: int = Query(0, ge=0), limit: int = Query(25, ge=1, le=200),
     ):
@@ -342,6 +409,9 @@ def service_router(repo, settings, mutate):
             ready()
             if due not in ("", "overdue", "today", "upcoming") or start and end and start > end:
                 raise Problem("Choose a valid due-date filter.")
+            if status not in ("scheduled", "completed", "cancelled", "all"):
+                raise Problem("Choose a valid plan status.")
+            before = repo.control.copy()
             from google.cloud.firestore_v1.base_query import FieldFilter
 
             query = repo.namespace.collection("nextServicePlans").where(
@@ -349,10 +419,16 @@ def service_router(repo, settings, mutate):
             ).order_by("nextServiceOn").order_by("entityId")
             if accountId:
                 query = query.where(filter=FieldFilter("accountId", "==", accountId))
+            if start:
+                query = query.where(filter=FieldFilter("nextServiceOn", ">=", start.isoformat()))
+            if end:
+                query = query.where(filter=FieldFilter("nextServiceOn", "<=", end.isoformat()))
 
             def matches(row):
                 day = row.get("nextServiceOn")
                 if not day or accountId and row["accountId"] != accountId:
+                    return False
+                if status != "all" and row["status"] != status:
                     return False
                 if machineId and (row["machineId"] or "common") != machineId:
                     return False
@@ -367,7 +443,11 @@ def service_router(repo, settings, mutate):
             rows, total = scan_page(query, matches, offset, limit)
             for row in rows:
                 row["accountName"] = display({"data": row})["accountName"]
-            return {"items": rows, "total": total, **repo.metadata()}
+            after = repo.workspace.get().to_dict()
+            if any(before[key] != after[key] for key in ("generation", "sequence", "activeDataset")):
+                raise Problem("Service plans changed while loading. Refresh and retry.",
+                              503, "service_plans_changed")
+            return {"items": rows, "total": total, "sequence": before["sequence"], **repo.metadata()}
 
     return router
 

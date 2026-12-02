@@ -1,11 +1,10 @@
 import { useContext, useRef, useState } from 'react';
-import { ArchiveX, ArrowRight, ArrowUpRight, CheckCheck, CircleDollarSign, ClipboardList, Download, Leaf, MessageSquare, PackageCheck, Plus } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, CircleDollarSign, Download, Leaf, MessageSquare, PackageCheck, Plus } from 'lucide-react';
 import { Link, useOutletContext, useParams } from 'react-router-dom';
 import { api, ApiError, generationHeaders, RefreshContext, useFormWorkspace, usePdfDownload, useResource } from '../api';
 import { Alert, Completeness, Empty, Field, Loading, PageHeader, RecordTable, SaveButton } from '../components';
 import { formatDate, labels, views } from '../types';
 import type { Account, Dashboard, Detail, Kind, Me, Page, Revision, SalesRecord } from '../types';
-import type { ServiceView } from '../service-types';
 
 export function DashboardPage() {
   const me = useOutletContext<Me | null>();
@@ -38,26 +37,7 @@ export function DashboardPage() {
       {recent.loading ? <Loading /> : recent.data?.items.length ? <RecordTable rows={recent.data.items} /> : !recent.error &&
         <Empty title="Your next opportunity starts here" text="Create an account, then add your first sales record." action={<Link className="button primary" to="/records/new">Create a sales record</Link>} />}
     </section>
-    {me?.storageBackend === 'firestore' && <ServiceOverview />}
   </>;
-}
-
-function ServiceOverview() {
-  const { data, error, loading } = useResource<Dashboard>('/service-records/summary');
-  const cards: readonly [ServiceView, string, typeof Leaf, string, string][] = [
-    ['leads', 'New service leads', Leaf, 'teal', 'Service enquiries waiting to start'],
-    ['in-progress', 'Services in progress', ClipboardList, 'orange', 'Visits currently being worked on'],
-    ['completed', 'Completed services', CheckCheck, 'blue', 'Finished visits and service reports'],
-    ['discarded', 'Discarded services', ArchiveX, 'purple', 'Set aside with history retained'],
-  ];
-  return <section aria-labelledby="service-overview-heading">
-    <div className="section-heading"><div><div className="eyebrow">SERVICE</div><h2 id="service-overview-heading">Your service pipeline</h2><p>Current service status counts across all dates.</p></div>
-      <Link className="button primary" to="/service-records/new"><Plus size={17} />New service record</Link></div>
-    {error && <Alert>{error}</Alert>}{loading && <Loading />}
-    {data && <><Completeness meta={data} /><div className="stats">{cards.map(([key, label, Icon, color, hint]) =>
-      <Link to={`/service-records/view/${key}`} key={key} className="stat-card"><div className="stat-top"><span>{label}</span><div className={`stat-icon ${color}`}><Icon size={20} /></div></div>
-        <strong>{data.counts[key]}</strong><div className="stat-bottom">{hint}<ArrowUpRight size={16} /></div></Link>)}</div></>}
-  </section>;
 }
 
 function exclusiveNext(value: string) {

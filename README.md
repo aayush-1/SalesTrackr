@@ -424,23 +424,57 @@ The agreed scope and original implementation sequence are in [PLAN.md](PLAN.md).
 
 # Service management
 
-The Firestore-backed SalesTrackr workspace includes **Engineers**, **Service Records**
-and **Next Service**. Engineers can be Mechanical, Electrical or Both, and can be
+**ServiceTrackr** is a separate UI workspace at `/service`, available from the same
+workspace switcher as SalesTrackr and ProductTrackr. It contains **Engineers**,
+**Service Records** and **Next Service**, using the existing SalesTrackr Firestore
+workspace, APIs, customer/machine directory and report storage. No database migration
+or new backend workspace is required. Engineers can be Mechanical, Electrical or Both, and can be
 deactivated without removing historical assignments. Visits use existing accounts and
 optional account machines, progress from Lead to In progress to Completed, and record
 issue type, AMC/Chargeable/Complimentary coverage, activities, advice and feedback.
 These records do not change sales stages, billing or stock quantities.
 
-The Service sidebar follows Pipeline & Collections, with Engineers, Leads,
-In progress, Completed, Discarded and Next service plan. The four service-state
-lists have only customer and machine filters; Overview links to their live counts.
+ServiceTrackr has its own Overview, Engineers, All service records, Leads,
+In progress, Completed, Discarded and Next service plan navigation. All service-record
+lists have only Customer and Machine filters; its Overview links to live service counts.
+SalesTrackr keeps its sales navigation and overview. Customer pages link into the
+customer's service history or a prefilled new visit in ServiceTrackr.
+Old `/engineers`, `/service-records` (including detail and stage URLs), and
+`/next-service` links redirect to their `/service` equivalents, retaining query strings
+and fragments. All three workspace Settings buttons use the same `/settings` page.
 New visits support customer search, and service details provide individual field
 editors without changing unrelated fields or bypassing stage/date safeguards.
 
-Next Service keeps one plan per customer/machine (Common is separate). The latest
-completed visit wins by actual finish date, completion timestamp and stable ID.
-A newer completion without a next-service date clears the older plan; reopening,
-discarding or correcting a visit recomputes it.
+Next Service supports multiple independent plans for the same customer and optional
+machine (Common means company-wide). Use **Add service plan** and click dates on its
+calendar to select several days, including across months. Click again to deselect,
+remove individual selected dates, or use **Clear dates**. The selected days are saved
+together with the same notes, such as three daily entries for a three-day visit.
+Each save accepts up to 31 distinct dates; this is not a total-plan limit.
+Each plan can be rescheduled, edited, marked completed, cancelled with a reason, or
+reopened independently. Scheduled plans are shown by default; the Plan status control
+also shows Completed, Cancelled, or All plans. Full revision history is retained.
+
+Only one **scheduled** plan is allowed for each customer + machine/Common + date.
+Creating, rescheduling or reopening a duplicate is rejected without changing the
+existing plan or its notes. A batch containing an occupied date is rejected in full;
+deselect that date and save again. Different machines, customers and dates stay separate.
+Completed and cancelled plans retain their history without reserving the scheduled date.
+Upgrade and restore consolidate older duplicates by keeping the oldest plan scheduled
+and cancelling extras with an audit reason; no original revisions or notes are deleted.
+
+Plans are not linked to service records and never create or change them. Create a
+service record separately when work starts; one record can cover several actual days.
+Completing, reopening or discarding a record does not close or remove any plans.
+Supplying a next-service date when completing a visit, or changing that date on a
+completed visit, adds a new standalone plan unless that customer/machine/date is already
+scheduled. In that case the service still saves and the existing plan is left unchanged.
+Blank dates and note edits leave all
+existing plans untouched; use the planner to change a scheduled date.
+The **Month calendar** opens by default and shows customer/machine names on their due dates. Select a day
+for its complete list or to add a plan on that date. Month navigation and the same
+Customer/Machine/Plan status/Due status controls apply; date-range controls apply to List view.
+All monthly pages are loaded, rather than truncating the calendar to the first list page.
 
 Reports accept PDF, JPG/JPEG, PNG, DOCX and XLSX, up to **20 MiB** each. Private
 Drive folders are created under `SalesTrackr / Service Reports / Customer / Machine`
@@ -448,9 +482,16 @@ or `Common`, with stable IDs and managed tags. Customer cannot change after crea
 machine cannot change after the first upload reservation. Retrying an interrupted
 upload reuses its operation and file ID. Withdrawing a link never deletes the file.
 
-Backup format 3 adds `engineers.json`, `service-records.json` and
+Backup format 3 added `engineers.json`, `service-records.json` and
 `service-attachments.json`, including full revision history and file/folder references.
-Formats 1 and 2 remain readable. Combined recovery restores both Trackrs atomically
+Format 4 added `service-plans.json`; format 5 preserves independent plans and their
+scheduled/completed/cancelled states. Formats 1-4 remain readable without altering
+their original checksums. Existing visible next-service dates migrate to independent
+plans on upgrade or older-backup restore. Previously superseded dates do not reappear;
+original visit history is unchanged. Legacy archive counts precede this conversion.
+ServiceTrackr data remains inside `salestrackr.zip`;
+the combined backup format and two underlying database workspaces are unchanged.
+Combined recovery restores sales, service and product data atomically
 and rebuilds Next Service. Older backups may contain no service data; recovery is a
 full rollback with a pre-restore safety backup, not a merge. **File bytes remain in
 Drive**: metadata backups cannot recreate permanently deleted files or lost authorization.
@@ -459,8 +500,9 @@ Before deploying service management, an authorized index administrator must prov
 the service declarations in `firestore.indexes.json` and wait for them to become READY.
 `python -m scripts.service_indexes --project=PROJECT_ID` is a read-only readiness check;
 the deployment action runs it before updating Cloud Run and never grants new IAM roles.
-After service data exists, do not roll back to an application image without format-3
-and service-entity readers. Keep the existing Drive authorization and private IAP setup.
+Independent scheduling uses the existing indexes; it needs no additional index provisioning.
+After upgrade, do not roll back to an image using the old single-plan semantics or
+without format-5 readers. Keep the existing Drive authorization and private IAP setup.
 
 Local demonstrations use the Firestore emulator and local report storage only.
 `python -m scripts.seed_service_demo` refuses any environment except its explicitly

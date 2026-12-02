@@ -35,10 +35,11 @@ LEGACY_BACKUP_FILES = {
     "account": "accounts.json", "contact": "contacts.json", "record": "sales-records.json",
     "model": "models.json", "sent_part": "sent-parts.json",
 }
-BACKUP_FILES = {
+SERVICE_BACKUP_FILES = {
     **LEGACY_BACKUP_FILES, "engineer": "engineers.json", "service_record": "service-records.json",
     "service_attachment": "service-attachments.json",
 }
+BACKUP_FILES = {**SERVICE_BACKUP_FILES, "service_plan": "service-plans.json"}
 
 
 def identifier(value):
@@ -102,7 +103,7 @@ def archive(revisions, *, source, operation_id, actor, control):
         for kind, values in records.items()
     }
     manifest = {
-        "format": "salestrackr-backup", "version": 3, "createdAt": now(),
+        "format": "salestrackr-backup", "version": 5, "createdAt": now(),
         "source": source, "operationId": operation_id, "actor": actor,
         "generation": control["generation"], "sequence": control["sequence"],
         "counts": counts, "hashes": hashes, "dataHash": digest(hashes),
@@ -162,7 +163,8 @@ def read_archive(data):
             content = {key: value for key, value in manifest.items() if key != "checksum"}
             created_at = datetime.fromisoformat(manifest.get("createdAt", ""))
             if (
-                manifest.get("format") != "salestrackr-backup" or manifest.get("version") not in (1, 2, 3)
+                manifest.get("format") != "salestrackr-backup"
+                or manifest.get("version") not in (1, 2, 3, 4, 5)
                 or created_at.tzinfo is None or manifest.get("source") not in BACKUP_SOURCES
                 or manifest.get("checksum") != digest(content)
                 or not isinstance(manifest.get("hashes"), dict)
@@ -176,7 +178,9 @@ def read_archive(data):
                     raise ValueError("Unexpected archive entry")
                 revisions = [_json(source.read(f"revisions/{key}.json")) for key in manifest["hashes"]]
             else:
-                expected_files = BACKUP_FILES if manifest["version"] == 3 else LEGACY_BACKUP_FILES
+                expected_files = {
+                    2: LEGACY_BACKUP_FILES, 3: SERVICE_BACKUP_FILES, 4: BACKUP_FILES, 5: BACKUP_FILES,
+                }[manifest["version"]]
                 if (
                     set(names) != {"manifest.json", *expected_files.values()}
                     or set(manifest.get("files", {})) != set(expected_files.values())
@@ -195,12 +199,15 @@ def read_archive(data):
                         entities.add(value.get("entityId"))
                         revisions.extend(document_revisions(value))
             counts = checked_revisions(revisions)
-            allowed = set(BACKUP_FILES if manifest["version"] == 3 else LEGACY_BACKUP_FILES) | {"revisions"}
+            allowed = set({
+                1: LEGACY_BACKUP_FILES, 2: LEGACY_BACKUP_FILES,
+                3: SERVICE_BACKUP_FILES, 4: BACKUP_FILES, 5: BACKUP_FILES,
+            }[manifest["version"]]) | {"revisions"}
             if (
                 not isinstance(manifest.get("counts"), dict)
                 or not set(manifest["counts"]).issubset(allowed)
                 or not {"account", "contact", "record", "revisions"}.issubset(manifest["counts"])
-                or manifest["version"] == 3 and set(manifest["counts"]) != allowed
+                or manifest["version"] >= 3 and set(manifest["counts"]) != allowed
                 or counts != {key: manifest["counts"].get(key, 0) for key in counts}
                 or {raw["id"]: digest(raw) for raw in revisions} != manifest["hashes"]
             ):
@@ -710,12 +717,20 @@ class BackupManager:
             "This replaces the entire live workspace; it does not merge records.",
             "Current data is backed up before the verified restore is activated.",
             "All open account, contact and sales forms must be refreshed afterwards.",
-            "Engineers, service records and report links also roll back. All service forms and pending "
+            "Engineers, service records, service plans and report links also roll back. "
+            "All service forms and pending "
             "uploads must be reopened. Report bytes stay in Drive and cannot be recreated from this ZIP.",
+            "Duplicate scheduled plans for the same customer, machine and date are consolidated. "
+            "The oldest plan stays scheduled; extras are cancelled without deleting notes or history.",
         ]
         if "service_record" not in manifest.get("counts", {}):
             warnings.append("This older backup contains no service data; newer service entries leave "
                             "the live workspace and are preserved in the pre-restore safety backup.")
+        elif manifest["version"] < 5:
+            warnings.append(
+                "Older visible next-service dates become independent plans. Preview counts describe "
+                "the archive; restored plan counts may increase without changing original service history."
+            )
         if manifest.get("legacy"):
             warnings.append(
                 "Legacy JSON did not record its backup time; the displayed timestamp is validation time."
@@ -798,7 +813,11 @@ class BackupManager:
             recovery = self.backup(
                 recovery_id, actor, source="pre-restore", prune=False, restore_write_id=write_id,
             )
-            target, statistics = self.repo.stage(revisions)
+            stage_options = (
+                {"legacy_service_plans": manifest["version"] < 5}
+                if manifest["format"] == "salestrackr-backup" else {}
+            )
+            target, statistics = self.repo.stage(revisions, **stage_options)
 
             @firestore.transactional
             def activate(transaction):

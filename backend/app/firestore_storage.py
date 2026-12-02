@@ -30,7 +30,7 @@ from .timing import timed_phase
 
 CHUNK_SIZE = 512 * 1024
 MAX_PAYLOAD = 256 * 1024 * 1024
-VIEW_VERSION = 4
+VIEW_VERSION = 6
 
 
 def filtered(query, field, operator, value):
@@ -48,7 +48,7 @@ def view_index(control):
 
 
 def projection(revisions, heads=None):
-    from .service_records import service_projection
+    from .service_records import manual_plan_projection, service_projection
 
     first = revisions[0]
     heads = history_heads(revisions) if heads is None else heads
@@ -91,6 +91,8 @@ def projection(revisions, heads=None):
             **service_projection(current[0]),
             serviceCreatedAt=min(raw["createdAt"] for raw in revisions),
         )
+    if len(current) == 1 and row["kind"] == "service_plan":
+        row.update(manual_plan_projection(current[0]))
     if len(current) == 1 and row["kind"] == "service_attachment":
         row.update(serviceRecordId=current[0]["data"]["serviceRecordId"],
                    active=current[0]["data"]["active"], uploadedAt=current[0]["data"]["uploadedAt"])
@@ -160,7 +162,7 @@ class FirestoreRepository:
             try:
                 self.workspace.create({
                     "activeDataset": namespace, "generation": namespace, "sequence": 0,
-                    "maintenance": None, "weeklyEnabled": True, **counters([]),
+                    "maintenance": None, "weeklyEnabled": True, "servicePlanIndex": 3, **counters([]),
                     "viewIndex": {"dataset": namespace, "version": VIEW_VERSION, "sequence": 0},
                 })
             except AlreadyExists:
@@ -223,7 +225,8 @@ class FirestoreRepository:
         self.error = "Storage maintenance is in progress." if value.get("maintenance") else None
 
     def _upgrade_views(self):
-        # Rebuild derived indexes only; original revision payloads and dates stay immutable.
+        self._upgrade_service_plans()
+        # Original revision payloads and dates stay immutable.
         namespace, generation = self.namespace, self.generation
 
         def guard(control):
@@ -274,6 +277,74 @@ class FirestoreRepository:
         raise Problem(
             "Records changed while rebuilding indexes. Retry shortly.", 503, "index_upgrade_pending",
         )
+
+    def _upgrade_service_plans(self):
+        from .service_plans import consolidate_plans, plan_entry, upgrade_legacy_plans
+
+        if self.control.get("servicePlanIndex") == 3:
+            return
+        revisions, before = self.snapshot()
+        namespace, generation = self.namespace, self.generation
+        known = {raw["id"] for raw in revisions}
+        upgraded = upgrade_legacy_plans(revisions) if before.get("servicePlanIndex", 0) < 2 else revisions
+        additions = [raw for raw in consolidate_plans(upgraded) if raw["id"] not in known]
+        payloads = {raw["id"]: self._store_payload(raw) for raw in additions}
+
+        def guard(control, sequence):
+            self.check_generation(generation, control)
+            if control["sequence"] != sequence or control["activeDataset"] != namespace.id:
+                raise Problem("Services changed during the planning upgrade. Retry shortly.",
+                              503, "index_upgrade_pending")
+
+        @firestore.transactional
+        def add(transaction, batch, sequence):
+            control = self.workspace.get(transaction=transaction).to_dict()
+            guard(control, sequence)
+            prepared = []
+            for raw in batch:
+                entity = namespace.collection("entities").document(raw["entityId"])
+                old = entity.get(transaction=transaction).to_dict()
+                version = namespace.collection("revisions").document(raw["id"])
+                if version.get(transaction=transaction).exists:
+                    raise Problem("Planning upgrade changed. Retry shortly.", 503, "index_upgrade_pending")
+                if (old or {}).get("heads", []) != raw["parents"]:
+                    raise Problem("Planning history changed. Retry shortly.", 503, "index_upgrade_pending")
+                prepared.append((raw, entity, version, old))
+            counts = dict(control["entityCounts"])
+            for raw, entity, version, old in prepared:
+                metadata = {key: raw[key] for key in (
+                    "id", "entityId", "entityType", "parents", "createdAt", "actor", "fingerprint",
+                )}
+                transaction.create(version, {**metadata, "hash": payloads[raw["id"]]["hash"]})
+                transaction.set(entity, projection([raw], heads={raw["id"]}))
+                counts["service_plan"] = counts.get("service_plan", 0) + (old is None)
+            control = {**control, "entityCounts": counts, "sequence": sequence + 1}
+            transaction.set(self.workspace, control)
+            return control
+
+        for start in range(0, len(additions), 25):
+            before = add(self.client.transaction(), additions[start:start + 25], before["sequence"])
+        plans = {raw["entityId"]: plan_entry(raw) for raw in self.list("service_plan")}
+        existing = {item.id for item in namespace.collection("nextServicePlans").stream()}
+        changes = [(key, plans.get(key)) for key in sorted(existing | plans.keys())]
+
+        @firestore.transactional
+        def index(transaction, batch, final=False):
+            control = self.workspace.get(transaction=transaction).to_dict()
+            guard(control, before["sequence"])
+            for key, value in batch:
+                ref = namespace.collection("nextServicePlans").document(key)
+                if value is None:
+                    transaction.delete(ref)
+                else:
+                    transaction.set(ref, value)
+            if final:
+                transaction.update(self.workspace, {"servicePlanIndex": 3})
+
+        for start in range(0, len(changes), 100):
+            index(self.client.transaction(), changes[start:start + 100])
+        index(self.client.transaction(), [], final=True)
+        self.control = self.workspace.get().to_dict()
 
     def metadata(self):
         return {
@@ -528,13 +599,17 @@ class FirestoreRepository:
             parents=[old["id"]] if old else [], createdAt=now(), actor=actor,
             action=action, reason=getattr(write.data, "reason", ""), fingerprint=fingerprint, data=data,
         ).model_dump(mode="json")
-        return self.commit(revision, generation=generation)
+        return self.commit(
+            revision, generation=generation,
+            plan_dates=write.data.dates[1:] if action == "create_service_plans" else (),
+        )
 
-    def commit(self, revision, *, generation=None):
+    def commit(self, revision, *, generation=None, plan_dates=()):
         from .inventory import Inventory, check_budget
         from .manufacturing_storage import ManufacturingRepository
         from .sales_parts import prepare_delivery_write
-        from .service_records import current_plan, prepare_service_write
+        from .service_plans import additional_plans, duplicate_plan_dates, plan_entry
+        from .service_records import prepare_service_write
 
         Revision.model_validate(revision)
         MODELS[revision["entityType"]].model_validate(revision["data"])
@@ -543,6 +618,7 @@ class FirestoreRepository:
         revision, deliveries, reference_checks = prepare_delivery_write(self, revision)
         revision, service_checks = prepare_service_write(self, revision)
         reference_checks.extend(service_checks)
+        deliveries.extend(additional_plans(self, revision, plan_dates))
         inventory = (
             Inventory(ManufacturingRepository(self.settings, client=self.client))
             if revision["entityType"] == "record" and revision["data"].get("inventoryTracked") else None
@@ -583,29 +659,8 @@ class FirestoreRepository:
                 from .service_files import guard_upload
 
                 guard_upload(self, generation, control)
-            service_plans = []
             if kind == "service_record":
                 new_row["serviceCreatedAt"] = (old or {}).get("serviceCreatedAt", revision["createdAt"])
-                targets = {new_row["serviceTarget"]}
-                if old and old.get("serviceTarget"):
-                    targets.add(old["serviceTarget"])
-                for target in targets:
-                    ref = namespace.collection("nextServicePlans").document(target)
-                    ref.get(transaction=transaction)
-                    candidates = filtered(namespace.collection("entities"), "serviceTarget", "==", target)
-                    for field, value in (
-                        ("status", "completed"), ("discarded", False), ("conflicted", False),
-                    ):
-                        candidates = filtered(candidates, field, "==", value)
-                    for field in ("finishedOn", "completedAt", "entityId"):
-                        candidates = candidates.order_by(field, direction="DESCENDING")
-                    rows = [
-                        item.to_dict() for item in candidates.limit(2).stream(transaction=transaction)
-                        if item.id != revision["entityId"]
-                    ]
-                    if target == new_row["serviceTarget"]:
-                        rows.append(new_row)
-                    service_plans.append((ref, current_plan(rows)))
             if kind in ("record", "contact"):
                 account = namespace.collection("entities").document(data["accountId"]).get(
                     transaction=transaction
@@ -644,20 +699,31 @@ class FirestoreRepository:
                         "A related account, machine, model or product changed. Refresh and retry.",
                         409, "reference_changed",
                     )
+            # The workspace control read/write also serializes competing empty-query results.
+            duplicates = duplicate_plan_dates(self, transaction, [revision, *deliveries])
+            if duplicates and kind != "service_record":
+                days = ", ".join(sorted(set(duplicates.values())))
+                raise Problem(
+                    f"A plan is already scheduled for this customer and machine on {days}. "
+                    "Edit the existing plan or select other dates. No changes were saved.",
+                    409, "duplicate_service_plan",
+                )
             prepared_deliveries = []
             for row in deliveries:
+                if row["entityId"] in duplicates:
+                    continue
                 ref = namespace.collection("entities").document(row["entityId"])
                 previous = ref.get(transaction=transaction).to_dict()
                 version = namespace.collection("revisions").document(row["id"])
                 existing = version.get(transaction=transaction).to_dict()
                 if existing or (previous or {}).get("heads", []) != row["parents"]:
                     raise Problem("Delivery history changed. Retry this save.", 409, "stale_edit")
-                if previous and previous["kind"] != "sent_part":
+                if previous and previous["kind"] != row["entityType"]:
                     raise Problem("The delivery identifier is already in use.", 409, "record_exists")
                 prepared_deliveries.append((row, ref, version, previous))
             stock_control = inventory.control(transaction) if inventory else None
             stock_writes = inventory.sale(transaction, revision) if inventory else []
-            check_budget(stock_writes, extra_writes=2 * len(prepared_deliveries) + 4)
+            check_budget(stock_writes, extra_writes=3 * len(prepared_deliveries) + 4)
             metadata = {
                 key: revision[key]
                 for key in ("id", "entityId", "entityType", "parents", "createdAt", "actor", "fingerprint")
@@ -665,8 +731,9 @@ class FirestoreRepository:
             metadata["hash"] = payload["hash"]
             transaction.create(version_ref, metadata)
             transaction.set(entity_ref, new_row)
-            for ref, plan in service_plans:
-                transaction.set(ref, plan or {"nextServiceOn": None})
+            if kind == "service_plan":
+                transaction.set(namespace.collection("nextServicePlans").document(revision["entityId"]),
+                                plan_entry(revision))
             for ref, value in stock_writes:
                 transaction.set(ref, value)
             if stock_writes:
@@ -680,7 +747,13 @@ class FirestoreRepository:
                 )}
                 transaction.create(version, {**info, "hash": delivery_payloads[row["id"]]["hash"]})
                 transaction.set(ref, projection([row], heads={row["id"]}))
-            warning = None
+                if row["entityType"] == "service_plan":
+                    transaction.set(namespace.collection("nextServicePlans").document(row["entityId"]),
+                                    plan_entry(row))
+            warning = (
+                "Saved. The next service date is already scheduled for this customer and machine; "
+                "the existing plan was left unchanged."
+            ) if duplicates else None
             for key, (ref, owners) in claims.items():
                 owners.discard(revision["entityId"])
                 if key == account_name_key(data["name"]):
@@ -697,9 +770,11 @@ class FirestoreRepository:
             }
             if old is None:
                 updated["entityCounts"][kind] = updated["entityCounts"].get(kind, 0) + 1
-            updated["entityCounts"]["sent_part"] = updated["entityCounts"].get("sent_part", 0) + sum(
-                previous is None for _, _, _, previous in prepared_deliveries
-            )
+            for related_kind in ("sent_part", "service_plan"):
+                updated["entityCounts"][related_kind] = updated["entityCounts"].get(related_kind, 0) + sum(
+                    previous is None and row["entityType"] == related_kind
+                    for row, _, _, previous in prepared_deliveries
+                )
             for view in VIEWS:
                 updated["dashboard"][view] = updated["dashboard"].get(view, 0) + (
                     int(view in new_row.get("views", [])) - int(view in (old or {}).get("views", []))
@@ -892,9 +967,12 @@ class FirestoreRepository:
             "Data changed during the backup. Please retry when saves have finished.", 409, "backup_busy"
         )
 
-    def stage(self, revisions):
-        from .service_records import current_plan
+    def stage(self, revisions, *, legacy_service_plans=False):
+        from .service_plans import consolidate_plans, plan_entry, upgrade_legacy_plans
 
+        if legacy_service_plans:
+            revisions = upgrade_legacy_plans(revisions)
+        revisions = consolidate_plans(revisions)
         groups = {}
         for raw in revisions:
             groups.setdefault(raw["entityId"], []).append(raw)
@@ -920,12 +998,11 @@ class FirestoreRepository:
                 (claims if row["kind"] == "account" else model_claims).setdefault(key, set()).add(
                     row["entityId"],
                 )
-        service_groups = {}
-        for row in rows:
-            if row["kind"] == "service_record" and row.get("serviceTarget"):
-                service_groups.setdefault(row["serviceTarget"], []).append(row)
-        service_plans = {key: current_plan(values) or {"nextServiceOn": None}
-                         for key, values in service_groups.items()}
+        by_id = {raw["id"]: raw for raw in revisions}
+        service_plans = {
+            row["entityId"]: plan_entry(by_id[row["heads"][0]])
+            for row in rows if row["kind"] == "service_plan" and not row["conflicted"]
+        }
         writes.extend((namespace.collection("nextServicePlans").document(key), value)
                       for key, value in service_plans.items())
         writes.extend(
@@ -965,4 +1042,4 @@ class FirestoreRepository:
                 "Staged restore verification failed; live data is unchanged.", 503, "restore_verify"
             )
         namespace.update({"state": "verified", "versionHashes": digest(expected)})
-        return namespace, counters(rows)
+        return namespace, {**counters(rows), "servicePlanIndex": 3}

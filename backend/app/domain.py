@@ -23,7 +23,7 @@ Stage = Literal[
 ]
 EntityType = Literal[
     "account", "contact", "record", "model", "sent_part",
-    "engineer", "service_record", "service_attachment",
+    "engineer", "service_record", "service_attachment", "service_plan",
 ]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, max_length=10000)]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -524,6 +524,49 @@ class ServiceStageChange(Model):
     nextServiceOn: date | None = None
 
 
+class ServicePlanFields(Model):
+    accountId: Identifier
+    machineId: Identifier | None = None
+    nextServiceOn: date
+    suggestion: Text = ""
+
+
+class ServicePlanData(ServicePlanFields):
+    machineName: Text = ""
+    active: bool = True
+    completedOn: date | None = None
+
+    @model_validator(mode="after")
+    def completion(self):
+        if self.completedOn and (self.active or self.completedOn > today()):
+            raise ValueError("A completed plan must be inactive with a completion date no later than today.")
+        return self
+
+
+class ServicePlansCreate(Model):
+    accountId: Identifier
+    machineId: Identifier | None = None
+    dates: list[date] = Field(min_length=1, max_length=31)
+    suggestion: Text = ""
+
+    @model_validator(mode="after")
+    def distinct_dates(self):
+        if len(set(self.dates)) != len(self.dates):
+            raise ValueError("Choose each date only once in this batch.")
+        return self
+
+
+class ServicePlanStatusChange(Model):
+    status: Literal["scheduled", "completed", "cancelled"]
+    reason: Text = ""
+
+    @model_validator(mode="after")
+    def cancellation_reason(self):
+        if self.status == "cancelled" and not self.reason:
+            raise ValueError("Enter a reason to cancel this plan.")
+        return self
+
+
 class ServiceAttachmentData(Model):
     serviceRecordId: Identifier
     accountId: Identifier
@@ -568,4 +611,5 @@ MODELS = {
     "account": AccountData, "contact": ContactData, "record": RecordData,
     "model": MachineModelData, "sent_part": SentPartData,
     "engineer": EngineerData, "service_record": ServiceData, "service_attachment": ServiceAttachmentData,
+    "service_plan": ServicePlanData,
 }

@@ -45,7 +45,7 @@ test('ProductTrackr directories stay separate and both apps share Settings', asy
   await page.getByRole('tab', { name: 'Backup and recovery', exact: true }).click();
   await page.reload();
   await expect(page.getByRole('tab', { name: 'Backup and recovery', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tabpanel')).toContainText('Both Trackrs are included.');
+  await expect(page.getByRole('tabpanel')).toContainText('All three Trackrs are included.');
   await page.getByRole('tab', { name: 'Manufacturing record cleanup', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Completed record cleanup', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Nothing to clean up', exact: true })).toBeVisible();
@@ -117,6 +117,25 @@ test('workspace switching honours the sales unsaved-changes warning', async ({ p
   await expect(page.getByLabel('Company name *', { exact: true })).toHaveValue('Unsaved workspace switch');
   page.once('dialog', dialog => dialog.accept()); await manufacturing.click();
   await expect(page.getByRole('heading', { name: 'Every job. One clear next step.' })).toBeVisible();
+});
+
+test('ServiceTrackr stays gated when the sales backend is not Firestore', async ({ page }) => {
+  await page.route('**/api/me', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...await response.json(), storageBackend: 'drive' } });
+  });
+  const serviceRequests: string[] = [];
+  await page.route('**/api/service-records/**', route => {
+    serviceRequests.push(route.request().url());
+    return route.abort();
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Switch workspace', exact: true }).click();
+  await page.getByRole('group', { name: 'Available workspaces' }).getByRole('link', { name: /^ServiceTrackr/ }).click();
+  await expect(page).toHaveURL(/\/service$/);
+  await expect(page.getByText('Service management requires the Firestore workspace.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'New service record', exact: true })).toHaveCount(0);
+  expect(serviceRequests).toEqual([]);
 });
 
 test('manufacturing navigation and settings fit mobile and narrow desktop screens', async ({ page }) => {

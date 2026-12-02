@@ -48,7 +48,7 @@ test('one backup downloads, previews and restores both Trackrs together', async 
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   await open(page);
-  await expect(page.getByText('Both Trackrs are included.', { exact: true })).toBeVisible();
+  await expect(page.getByText('All three Trackrs are included.', { exact: true })).toBeVisible();
   await createBackup(page);
   const saved = (await status(request)).backups[0];
   const download = page.waitForEvent('download');

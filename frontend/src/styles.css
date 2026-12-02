@@ -1810,6 +1810,10 @@ th {
   background: #ccddf1;
   color: #2a4c73;
 }
+.workspace-selected-icon.service,.workspace-choice-icon.service {
+  background: #e4d8f1;
+  color: #604677;
+}
 .workspace-switcher-chevron {
   transition: transform .15s;
 }
@@ -1897,6 +1901,18 @@ th {
   background: #f3f5f8;
   color: #283e57;
 }
+.service-workspace { background: #f6f4f8; }
+.service-workspace .sidebar { background: #342c46; color: #d4c9e6; }
+.service-workspace nav>a { color: #d4c9e6; }
+.service-workspace nav>a:hover,.service-workspace .sidebar-settings:hover { background: #4a3e60; color: #fff; }
+.service-workspace nav>a.active { background: #e4d8f1; color: #49365f; }
+.service-workspace nav>a.active svg { color: #604677; }
+.service-workspace .workspace-label,.service-workspace .nav-label,
+.service-workspace .sidebar-bottom small,.service-workspace .sidebar .workspace-switcher-trigger small { color: #b6a7ca; }
+.service-workspace .avatar { background: #65527d; }
+.service-workspace .workspace-choices>a.selected { background: #f1ebf6; box-shadow: inset 3px 0 #8e73a6; }
+.service-workspace .button.primary { background: #604677; border-color: #604677; color: #fff; }
+.service-workspace .button.primary:hover { background: #4e3862; }
 .manufacturing-workspace p {
   color: #768397;
 }
@@ -2625,3 +2641,52 @@ th {
 .service-note h3 { margin: 0; }
 .service-note .text-button { flex-shrink: 0; }
 .service-note > p { margin: 0; padding: 14px; min-height: 96px; color: #243c38; line-height: 1.6; }
+.service-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.service-view-switch { margin: 20px 0; }
+.service-plan-fields { margin: 0; padding: 0; min-width: 0; border: 0; }
+.service-date-picker { margin: 16px 0; }
+.service-date-picker > p { margin: 0 0 12px; }
+.service-date-picker-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 8px; }
+.service-date-picker-toolbar .field { margin: 0; flex: 1; min-width: 0; }
+.service-date-picker-toolbar input { min-width: 0; width: 100%; }
+.service-date-picker-toolbar > .button { padding: 10px; flex-shrink: 0; }
+.service-date-picker-toolbar > .text-button { align-self: center; }
+table.service-date-picker-calendar { min-width: 0; table-layout: fixed; width: 100%; margin: 12px 0; }
+.service-date-picker-calendar th,.service-date-picker-calendar td { padding: 2px; min-width: 0; text-align: center; border: 0; }
+.service-date-picker-calendar th { padding-bottom: 6px; }
+.service-date-picker-calendar td:first-child { min-width: 0; }
+.service-date-picker-day { width: 100%; min-height: 40px; padding: 6px 0; background: #f8f6fa; color: #243c38; border: 1px solid transparent; border-radius: 6px; }
+.service-date-picker-day:not(:disabled):hover { background: #eee5f5; }
+.service-date-picker-day[aria-current="date"] { border-color: #78578f; text-decoration: underline; text-underline-offset: 3px; }
+.service-date-picker-day[aria-pressed="true"],.service-date-picker-day[aria-pressed="true"]:not(:disabled):hover { background: #78578f; color: #fff; font-weight: 700; }
+.service-date-picker-summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.service-date-picker-selected { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 10px 0 0; max-height: 112px; overflow-y: auto; }
+.service-date-picker-selected button { display: flex; align-items: center; gap: 6px; border: 1px solid #d8cce2; border-radius: 16px; background: #f6f0fa; color: #604677; padding: 6px 10px; font-size: 12px; }
+.service-calendar-event.completed { background: #e8f3e7; border-color: #749d70; }
+.service-calendar-event.cancelled { background: #eeeeee; border-color: #9a9a9a; }
+.service-plan-table th,.service-plan-table td { padding: 14px; }
+.service-plan-table td:first-child { min-width: 110px; white-space: nowrap; }
+.service-plan-table td:nth-child(5) { min-width: 180px; }
+.service-calendar-toolbar { display: flex; align-items: end; flex-wrap: wrap; gap: 12px; }
+.service-calendar-toolbar .field { margin: 0; }
+table.service-calendar { min-width: 700px; table-layout: fixed; width: 100%; }
+.service-calendar th { text-align: center; padding: 10px 4px; background: #f1ebf6; }
+.service-calendar td { padding: 0; vertical-align: top; border: 1px solid #e4dfe8; }
+.service-calendar-blank { background: #f8f6fa; }
+.service-calendar-day { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; width: 100%; min-height: 140px; padding: 8px; border: 2px solid transparent; border-radius: 0; text-align: left; background: white; color: #243c38; }
+.service-calendar-day:hover { background: #faf7fc; }
+.service-calendar-day[aria-pressed="true"] { border-color: #78578f; background: #f6f0fa; }
+.service-calendar-date { display: flex; align-items: center; justify-content: space-between; gap: 4px; font-weight: 700; margin-bottom: 8px; }
+.service-calendar-date small { border-radius: 10px; padding: 2px 6px; background: #eee5f5; color: #604677; }
+.service-calendar-day.is-today .service-calendar-date { color: #78578f; text-decoration: underline; text-underline-offset: 4px; }
+.service-calendar-event { display: block; margin-top: 5px; padding: 5px 6px; background: #eee5f5; border-left: 3px solid #8e73a6; border-radius: 4px; font-size: 11px; line-height: 1.5; }
+.service-calendar-event strong,.service-calendar-event > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.service-calendar-event strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+.service-calendar-event.overdue { background: #fff0ec; border-color: #be725d; }
+.service-calendar-event.today { background: #fff5df; border-color: #c99b4d; }
+.service-calendar-more { display: block; margin-top: 6px; font-size: 11px; color: #604677; }
+@media (max-width: 700px) {
+  .service-calendar-panel { padding: 12px; }
+  .service-calendar-toolbar { gap: 8px; }
+  .service-calendar-toolbar input { max-width: 160px; }
+}
