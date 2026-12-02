@@ -35,8 +35,14 @@ export interface ServiceAttachment {
 }
 export interface NextService {
   entityId: string; accountId: string; accountName: string; machineId: string;
-  machineName: string; nextServiceOn: string; finishedOn: string; suggestion: string;
+  machineName: string; nextServiceOn: string; suggestion: string;
+  revisionId: string; status: 'scheduled' | 'completed' | 'cancelled';
+  completedOn?: string | null;
   due: 'overdue' | 'today' | 'upcoming';
+}
+export interface ManualServicePlan {
+  accountId: string; machineId: string | null; machineName: string;
+  nextServiceOn: string; suggestion: string; active: boolean; completedOn?: string | null;
 }
 export interface ServiceUpload {
   id: string; name: string; size: number; sha256: string; completed: boolean;

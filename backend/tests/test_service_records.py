@@ -46,6 +46,117 @@ def edit(client, repo, row, **values):
     return save(client, repo, f"/service-records/{row['entityId']}", {**data, **values}, row, "PATCH")
 
 
+def manual_plan(client, repo, account_id, machine_id=None, current=None, **values):
+    day = values.pop("nextServiceOn", (today() + timedelta(days=14)).isoformat())
+    body = {
+        "writeId": uuid4().hex, "entityId": current["entityId"] if current else uuid4().hex,
+        "baseRevision": current["id"] if current else None,
+        "data": {"accountId": account_id, "machineId": machine_id,
+                 **({"nextServiceOn": day} if current else {"dates": [day]}), **values},
+    }
+    response = client.request(
+        "PATCH" if current else "POST",
+        f"/api/next-service/{current['entityId']}" if current else "/api/next-service",
+        json=body, headers=headers(repo),
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["revision"], body
+
+
+def test_manual_plan_without_visit_edit_remove_retry_and_stale_save(client, repo):
+    account = save(client, repo, "/accounts", {"name": "Manual planning customer"})
+    dashboard = repo.control["dashboard"]
+    plan, body = manual_plan(client, repo, account["entityId"], suggestion="Routine lubrication")
+    retry = client.post("/api/next-service", json=body, headers=headers(repo))
+    assert retry.json()["revision"] == plan
+    scheduled = client.get("/api/next-service").json()["items"][0]
+    assert scheduled["status"] == "scheduled" and scheduled["revisionId"] == plan["id"]
+    assert "serviceRecordId" not in scheduled and scheduled["suggestion"] == "Routine lubrication"
+    assert client.get("/api/service-records").json()["total"] == 0
+    assert repo.control["dashboard"] == dashboard
+    changed, edit_body = manual_plan(
+        client, repo, account["entityId"], current=plan, nextServiceOn="2033-02-28",
+    )
+    assert client.get("/api/next-service?start=2033-02-01&end=2033-02-28").json()["total"] == 1
+    assert client.get("/api/next-service?start=2033-03-01").json()["total"] == 0
+    stale = {**edit_body, "writeId": uuid4().hex}
+    assert client.patch(f"/api/next-service/{plan['entityId']}",
+                        json=stale, headers=headers(repo)).status_code == 409
+    cancelled = save(client, repo, f"/next-service/{changed['entityId']}/status",
+                     {"status": "cancelled", "reason": "Customer cancelled the proposed date"}, changed)
+    assert client.get("/api/next-service").json()["total"] == 0
+    assert len(repo.read_history(changed["entityId"])) == 3
+    resumed = save(client, repo, f"/next-service/{changed['entityId']}/status",
+                   {"status": "scheduled"}, cancelled)
+    assert resumed["data"]["active"] and resumed["entityId"] == plan["entityId"]
+
+
+def test_service_completion_adds_a_plan_without_linking_or_overwriting_other_plans(client, repo):
+    worker = engineer(client, repo)
+    account = save(client, repo, "/accounts", {"name": "Manual and completed plans"})
+    visit = stage(client, repo, service(client, repo, account, [worker]), "in_progress")
+    visit = stage(client, repo, visit, "completed", activities="First visit", nextServiceOn="2032-01-10")
+    manual, _ = manual_plan(client, repo, account["entityId"], nextServiceOn="2032-02-10")
+    visit = edit(client, repo, visit, suggestion="Edited notes do not reschedule a manual plan")
+    plans = client.get("/api/next-service").json()["items"]
+    assert len(plans) == 2 and manual["entityId"] in {row["entityId"] for row in plans}
+    assert all("serviceRecordId" not in row and row["entityId"] != visit["entityId"] for row in plans)
+    next_visit = stage(client, repo, service(client, repo, account, [worker]), "in_progress")
+    next_visit = stage(client, repo, next_visit, "completed", activities="No follow-up needed")
+    assert client.get("/api/next-service").json()["items"] == plans
+    visit = edit(client, repo, visit, nextServiceOn=None)
+    stage(client, repo, visit, "in_progress", reason="Inspect again")
+    save(client, repo, f"/service-records/{next_visit['entityId']}/discard",
+         {"reason": "Historical correction"}, next_visit)
+    assert client.get("/api/next-service").json()["items"] == plans
+    save(client, repo, f"/next-service/{manual['entityId']}/status", {"status": "completed"}, manual)
+    assert client.get("/api/next-service").json()["total"] == 1
+    finished_plans = client.get("/api/next-service?status=completed").json()["items"]
+    assert finished_plans[0]["entityId"] == manual["entityId"]
+    assert repo.current(visit["entityId"])["data"]["status"] == "in_progress"
+
+
+def test_manual_machine_plan_ownership_and_common_are_separate(shared):
+    client, repo, _ = shared
+    model = save(client, repo, "/models", {"name": "Manual plan model"})
+    account = save(client, repo, "/accounts", {"name": "Manual machine customer"})
+    machine_id = uuid4().hex
+    account = save(client, repo, f"/accounts/{account['entityId']}/machines/{machine_id}", {
+        "id": machine_id, "name": "Press", "modelId": model["entityId"], "serialNumber": "PLAN-001",
+    }, account, "PUT")
+    common, _ = manual_plan(client, repo, account["entityId"])
+    machine, body = manual_plan(client, repo, account["entityId"], machine_id)
+    rows = client.get("/api/next-service", params={"accountId": account["entityId"]}).json()["items"]
+    assert {row["entityId"] for row in rows} == {common["entityId"], machine["entityId"]}
+    assert client.get("/api/next-service", params={"machineId": machine_id}).json()["items"][0][
+        "machineName"
+    ] == "Press - PLAN-001"
+    another = save(client, repo, "/accounts", {"name": "Different planning customer"})
+    invalid = {**body, "writeId": uuid4().hex, "entityId": uuid4().hex, "baseRevision": None,
+               "data": {**body["data"], "accountId": another["entityId"]}}
+    assert client.post("/api/next-service", json=invalid, headers=headers(repo)).status_code == 422
+
+
+def test_manual_plan_concurrent_edit_is_fenced(client, repo, settings):
+    account = save(client, repo, "/accounts", {"name": "Concurrent manual date"})
+    _, body = manual_plan(client, repo, account["entityId"])
+    current = repo.current(body["entityId"])
+    other_repo = FirestoreRepository(settings)
+    original = repo._store_payload
+    with TestClient(create_app(settings, other_repo)) as other:
+        def concurrent_edit(revision):
+            manual_plan(other, other_repo, account["entityId"], current=current, nextServiceOn="2033-06-05")
+            return original(revision)
+
+        with patch.object(repo, "_store_payload", side_effect=concurrent_edit):
+            response = client.patch(f"/api/next-service/{current['entityId']}", json={
+                **body, "writeId": uuid4().hex, "baseRevision": current["id"],
+                "data": {"accountId": account["entityId"], "nextServiceOn": "2033-06-10"},
+            }, headers=headers(repo))
+    assert response.status_code == 409
+    assert client.get("/api/next-service").json()["items"][0]["nextServiceOn"] == "2033-06-05"
+
+
 def test_engineers_services_dates_and_retained_assignments(client, repo):
     for values in ({"name": ""}, {"phone": ""}, {"engineerType": "programming"}):
         save(client, repo, "/engineers", {
@@ -80,26 +191,27 @@ def test_engineers_services_dates_and_retained_assignments(client, repo):
     }, record, expected=422)
 
 
-def test_current_plan_replacement_clear_reopen_and_backdating(client, repo):
+def test_completed_visits_do_not_clear_existing_plans(client, repo):
     worker = engineer(client, repo)
     account = save(client, repo, "/accounts", {"name": "Plan customer"})
     earlier = service(client, repo, account, [worker])
     earlier = stage(client, repo, earlier, "in_progress", startOn=(today() - timedelta(days=5)).isoformat())
     earlier = stage(client, repo, earlier, "completed", finishedOn=(today() - timedelta(days=4)).isoformat(),
                     activities="First visit", nextServiceOn=(today() + timedelta(days=30)).isoformat())
-    assert client.get("/api/next-service").json()["items"][0]["entityId"] == earlier["entityId"]
+    scheduled = client.get("/api/next-service").json()["items"]
+    assert len(scheduled) == 1
     newer = service(client, repo, account, [worker])
     assert client.get("/api/next-service").json()["total"] == 1
     newer = stage(client, repo, newer, "in_progress")
     newer = stage(client, repo, newer, "completed", activities="No further visit needed")
-    assert client.get("/api/next-service").json()["total"] == 0
+    assert client.get("/api/next-service").json()["items"] == scheduled
     earlier = edit(client, repo, earlier, suggestion="An edited old suggestion must not win")
-    assert client.get("/api/next-service").json()["total"] == 0
+    assert client.get("/api/next-service").json()["items"] == scheduled
     newer = stage(client, repo, newer, "in_progress", reason="Reopen for inspection")
-    assert client.get("/api/next-service").json()["items"][0]["entityId"] == earlier["entityId"]
+    assert client.get("/api/next-service").json()["items"] == scheduled
     save(client, repo, f"/service-records/{earlier['entityId']}/discard",
          {"reason": "Duplicate historical visit"}, earlier)
-    assert client.get("/api/next-service").json()["total"] == 0
+    assert client.get("/api/next-service").json()["items"] == scheduled
 
 
 def test_upload_lock_and_service_write_retries(client, repo):
@@ -182,9 +294,9 @@ def test_concurrent_completion_and_engineer_reference_fence(client, repo, settin
                 for app, store, row in ((client, repo, first), (other, other_repo, second))
             ]
             completed = [future.result() for future in futures]
-        winner = max(completed, key=lambda row: (row["data"]["finishedOn"],
-                                                row["data"]["completedAt"], row["entityId"]))
-        assert client.get("/api/next-service").json()["items"][0]["entityId"] == winner["entityId"]
+        assert len(completed) == 2
+        assert all(row["data"]["status"] == "completed" for row in completed)
+        assert client.get("/api/next-service").json()["total"] == 1
         lead = service(client, repo, account, [worker])
         original = repo._store_payload
 

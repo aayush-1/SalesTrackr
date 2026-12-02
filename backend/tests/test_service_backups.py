@@ -4,6 +4,8 @@ import zipfile
 from datetime import timedelta
 from uuid import uuid4
 
+import pytest
+
 from backend.app.backups import archive, read_archive
 from backend.app.domain import today
 from backend.app.shared_backups import read_archive as read_shared_archive
@@ -14,7 +16,8 @@ from backend.tests.test_firestore import repo as repo
 from backend.tests.test_firestore import settings as settings
 from backend.tests.test_manufacturing import create
 from backend.tests.test_service_files import PDF, upload
-from backend.tests.test_service_records import engineer, save, service, stage
+from backend.tests.test_service_plans import duplicate_plan_history
+from backend.tests.test_service_records import engineer, manual_plan, save, service, stage
 from backend.tests.test_shared_backups import backup
 from backend.tests.test_shared_backups import shared as shared
 
@@ -32,15 +35,35 @@ def test_service_backup_history_report_ids_and_plan_rebuild(client, repo):
                                 actor="local-demo", control=control)
     restored, original = read_archive(content)
     assert original == manifest
-    assert manifest["version"] == 3
+    assert manifest["version"] == 5
     assert manifest["counts"]["engineer"] == manifest["counts"]["service_record"] == 1
     assert manifest["counts"]["service_attachment"] == 1
     assert {row["id"]: row for row in restored} == {row["id"]: row for row in revisions}
     assert next(row for row in restored if row["id"] == attachment["id"]) == attachment
     namespace, _ = repo.stage(restored)
     plans = [row.to_dict() for row in namespace.collection("nextServicePlans").stream()]
-    assert plans[0]["entityId"] == record["entityId"]
+    assert plans[0]["entityId"] != record["entityId"]
     assert plans[0]["nextServiceOn"] == record["data"]["nextServiceOn"]
+
+
+def test_restoring_duplicate_plans_consolidates_without_rewriting_history(client, repo):
+    account = save(client, repo, "/accounts", {"name": "Duplicate schedule recovery"})
+    plan, _ = manual_plan(client, repo, account["entityId"], nextServiceOn="2032-12-13")
+    revisions = duplicate_plan_history(repo, plan)
+    content, _ = archive(revisions, source="manual", operation_id="duplicate-plans-fixture",
+                         actor="local-demo", control=repo.control)
+    recovery = client.app.state.recovery
+    preview = recovery.inspect(content, "local-demo")
+    assert any("Duplicate scheduled plans" in warning for warning in preview["warnings"])
+    recovery.restore(content, "local-demo", preview["token"], "RESTORE", uuid4().hex)
+    plans = client.get("/api/next-service").json()["items"]
+    assert len(plans) == 1 and plans[0]["entityId"] == plan["entityId"]
+    assert client.get("/api/next-service?status=cancelled").json()["total"] == 2
+    restored = {raw["id"]: digest(raw) for raw in repo.snapshot()[0]}
+    assert all(restored[raw["id"]] == digest(raw) for raw in revisions)
+    save(client, repo, "/next-service", {
+        "accountId": account["entityId"], "dates": ["2032-12-13"],
+    }, expected=409)
 
 
 def test_combined_restore_keeps_report_bytes_and_fences_pending_uploads(shared):
@@ -61,7 +84,8 @@ def test_combined_restore_keeps_report_bytes_and_fences_pending_uploads(shared):
     preview = recovery.inspect(content, "local-demo")
     recovery.restore(content, "local-demo", preview["token"], "RESTORE", uuid4().hex)
     assert client.get(f"/api/entities/engineer/{extra['entityId']}").status_code == 404
-    assert client.get("/api/next-service").json()["items"][0]["entityId"] == record["entityId"]
+    plans = client.get("/api/next-service").json()["items"]
+    assert plans[0]["nextServiceOn"] == record["data"]["nextServiceOn"]
     download = f"/api/service-records/{record['entityId']}/attachments/{attachment['entityId']}/download"
     assert client.get(download).content == PDF
     assert client.put(pending, content=PDF, headers=headers(repo)).status_code == 409
@@ -112,7 +136,8 @@ def test_combined_backup_restores_inactive_discarded_and_withdrawn_history(share
     assert {row["id"]: row for row in repo.snapshot()[0]} == expected
     assert not repo.current(worker["entityId"])["data"]["active"]
     assert repo.current(discarded["entityId"])["data"]["discarded"]
-    assert client.get("/api/next-service").json()["items"][0]["entityId"] == completed["entityId"]
+    plans = client.get("/api/next-service").json()["items"]
+    assert plans[0]["nextServiceOn"] == completed["data"]["nextServiceOn"]
     assert client.get(f"/api/manufacturing/products/{product['id']}").status_code == 200
     for attachment in (active, withdrawn):
         path = (f"/api/service-records/{attachment['data']['serviceRecordId']}"
@@ -132,10 +157,12 @@ def test_service_index_gate_rejects_missing_or_building_indexes():
 def test_version_two_archive_keeps_original_counts_and_checksums(client, repo):
     content, manifest = archive([], source="manual", operation_id="version-two-fixture",
                                 actor="local-demo", control=repo.control)
-    service_files = {"engineers.json", "service-records.json", "service-attachments.json"}
+    service_files = {
+        "engineers.json", "service-records.json", "service-attachments.json", "service-plans.json",
+    }
     manifest["version"] = 2
     manifest["counts"] = {key: value for key, value in manifest["counts"].items()
-                          if key not in ("engineer", "service_record", "service_attachment")}
+                          if key not in ("engineer", "service_record", "service_attachment", "service_plan")}
     manifest["files"] = {key: value for key, value in manifest["files"].items() if key not in service_files}
     manifest["checksum"] = digest({key: value for key, value in manifest.items() if key != "checksum"})
     output = io.BytesIO()
@@ -175,3 +202,90 @@ def test_sales_cleanup_keeps_service_history_shared_payloads_and_reports(client,
     assert client.get(
         f"/api/service-records/{record['entityId']}/attachments/{attachment['entityId']}/download",
     ).content == PDF
+
+
+def test_manual_plans_roundtrip_combined_restore_and_fence_old_forms(shared):
+    client, repo, _ = shared
+    account = save(client, repo, "/accounts", {"name": "Manual recovery customer"})
+    initial, _ = manual_plan(client, repo, account["entityId"], suggestion="Check bearings")
+    plan, stale_body = manual_plan(
+        client, repo, account["entityId"], current=initial, nextServiceOn="2034-02-28",
+    )
+    extra_plan, _ = manual_plan(client, repo, account["entityId"], nextServiceOn="2034-03-01")
+    completed_plan, _ = manual_plan(client, repo, account["entityId"], nextServiceOn="2034-03-02")
+    save(client, repo, f"/next-service/{completed_plan['entityId']}/status",
+         {"status": "completed"}, completed_plan)
+    cancelled_account = save(client, repo, "/accounts", {"name": "Cancelled manual recovery"})
+    cancelled, _ = manual_plan(client, repo, cancelled_account["entityId"])
+    save(client, repo, f"/next-service/{cancelled['entityId']}/status",
+         {"status": "cancelled", "reason": "Not needed"}, cancelled)
+    expected = {row["id"]: row for row in repo.snapshot()[0]}
+    old_headers = headers(repo)
+    saved = backup(client)
+    recovery = client.app.state.recovery
+    content, _ = recovery.get(saved["id"])
+    parsed, manifest = read_shared_archive(content)
+    assert manifest["counts"]["service_plan"] == 4
+    assert {row["id"]: row for row in parsed["sales"]} == expected
+    manual_plan(client, repo, account["entityId"], nextServiceOn="2035-01-01")
+    preview = recovery.inspect(content, "local-demo")
+    recovery.restore(content, "local-demo", preview["token"], "RESTORE", uuid4().hex)
+    assert {row["id"]: row for row in repo.snapshot()[0]} == expected
+    rows = client.get("/api/next-service").json()["items"]
+    assert [row["entityId"] for row in rows] == [plan["entityId"], extra_plan["entityId"]]
+    assert rows[0]["nextServiceOn"] == "2034-02-28"
+    assert client.get("/api/next-service?status=completed").json()["items"][0]["entityId"] == completed_plan[
+        "entityId"
+    ]
+    assert initial["id"] in expected
+    assert client.patch(f"/api/next-service/{plan['entityId']}", json={
+        **stale_body, "writeId": uuid4().hex, "baseRevision": plan["id"],
+    }, headers=old_headers).status_code == 409
+
+
+@pytest.mark.parametrize("version", [3, 4])
+def test_older_service_archives_remain_readable_and_restorable(client, repo, version):
+    visit = service(client, repo, assigned=[engineer(client, repo)])
+    visit = stage(client, repo, visit, "in_progress")
+    stage(client, repo, visit, "completed", activities="Older completed visit", nextServiceOn="2034-04-04")
+    revisions, control = repo.snapshot()
+    revisions = [raw for raw in revisions if raw["entityType"] != "service_plan"]
+    if version == 4:
+        old_manual, _ = manual_plan(client, repo, visit["data"]["accountId"], nextServiceOn="2034-05-05")
+        old_manual = {
+            **old_manual, "entityId": "service-plan-" + digest([visit["data"]["accountId"], ""]),
+            "action": "set_manual_plan",
+            "data": {key: value for key, value in old_manual["data"].items() if key != "completedOn"},
+        }
+        revisions.append(old_manual)
+    content, manifest = archive(revisions, source="manual", operation_id="older-service-fixture",
+                                actor="local-demo", control=control)
+    manifest["version"] = version
+    if version == 3:
+        manifest["counts"].pop("service_plan")
+        manifest["files"].pop("service-plans.json")
+    manifest["checksum"] = digest({key: value for key, value in manifest.items() if key != "checksum"})
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(content)) as source, zipfile.ZipFile(output, "w") as target:
+        for name in source.namelist():
+            if version == 4 or name != "service-plans.json":
+                target.writestr(name, json.dumps(manifest) if name == "manifest.json" else source.read(name))
+    old_content = output.getvalue()
+    restored, original = read_archive(old_content)
+    assert original == manifest and {row["id"]: row for row in restored} == {
+        row["id"]: row for row in revisions
+    }
+    manual, _ = manual_plan(client, repo, visit["data"]["accountId"])
+    recovery = client.app.state.recovery
+    preview = recovery.inspect(old_content, "local-demo")
+    recovery.restore(old_content, "local-demo", preview["token"], "RESTORE", uuid4().hex)
+    plans = client.get("/api/next-service").json()["items"]
+    if version == 4:
+        assert len(plans) == 1 and plans[0]["nextServiceOn"] == "2034-05-05"
+    else:
+        assert plans == []
+    after = {raw["id"]: raw for raw in repo.snapshot()[0]}
+    assert after == {raw["id"]: raw for raw in revisions}
+    assert client.get(f"/api/entities/service_plan/{manual['entityId']}").status_code == 404
+    safety = next(row for row in recovery.rows() if row["source"] == "pre-restore")
+    assert manual["id"] in {row["id"] for row in read_archive(recovery.get(safety["id"])[0])[0]}

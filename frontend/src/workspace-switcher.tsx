@@ -1,14 +1,15 @@
-import { ArrowUpRight, Check, ChevronDown, Factory } from 'lucide-react';
+import { ArrowUpRight, Check, ChevronDown, Factory, Wrench } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 
 const workspaces = [
   { id: 'sales', name: 'SalesTrackr', description: 'Sales, customers and collections', to: '/', Icon: ArrowUpRight },
   { id: 'manufacturing', name: 'ProductTrackr', description: 'Products, operations and suppliers', to: '/manufacturing', Icon: Factory },
+  { id: 'service', name: 'ServiceTrackr', description: 'Engineers, service visits and maintenance', to: '/service', Icon: Wrench },
 ] as const;
 
 export function WorkspaceSwitcher({ current, onSwitch }: {
-  current: 'sales' | 'manufacturing'; onSwitch?: () => void;
+  current: 'sales' | 'manufacturing' | 'service'; onSwitch?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);

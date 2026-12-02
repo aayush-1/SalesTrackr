@@ -37,6 +37,7 @@ function BackupSummary({ backup }: { backup: Backup }) {
     <div><dt>Engineers</dt><dd>{backup.counts.engineer ?? 0}</dd></div>
     <div><dt>Service records</dt><dd>{backup.counts.service_record ?? 0}</dd></div>
     <div><dt>Service report links</dt><dd>{backup.counts.service_attachment ?? 0}</dd></div>
+    <div><dt>Service plans</dt><dd>{backup.counts.service_plan ?? 0}</dd></div>
     <div><dt>Revisions</dt><dd>{backup.counts.revisions}</dd></div>
     {backup.counts.products !== undefined && <div><dt>Products</dt><dd>{backup.counts.products}</dd></div>}
     {backup.counts.manufacturingRecords !== undefined && <div><dt>Manufacturing records</dt><dd>{backup.counts.manufacturingRecords}</dd></div>}
@@ -87,7 +88,7 @@ export function Settings() {
     return () => controller.abort();
   }, [version]);
   return <>
-    <PageHeader eyebrow="SALESTRACKR + PRODUCTTRACKR" title="Settings" description="One place for shared storage, backup and recovery, record cleanup and product exports."
+    <PageHeader eyebrow="SALESTRACKR + PRODUCTTRACKR + SERVICETRACKR" title="Settings" description="One place for shared storage, backup and recovery, record cleanup and product exports."
       action={<button className="button" disabled={loading} onClick={() => setVersion(value => value + 1)}><RefreshCw size={16} />Refresh backup status</button>} />
     <div className="settings-tabs" role="tablist" aria-label="Settings sections">
       {tabs.map(([id, label]) => <button key={id} role="tab" id={`${id}-tab`} aria-controls={`${id}-panel`}
@@ -104,7 +105,8 @@ export function Settings() {
     {settings && <>
       <section className="panel details-panel settings-section" role="tabpanel" id="general-panel" aria-labelledby="general-tab" hidden={tab !== 'general'}>
         <h2>Shared workspace settings</h2>
-        {settings.includesManufacturing ? <><p>One backup includes both Trackrs. Recovery restores both together, including product folder links and full history.</p>
+        {settings.includesManufacturing ? <><p>One backup includes SalesTrackr, ProductTrackr and ServiceTrackr. Recovery restores their data together, including service report links, product folder links and full history.</p>
+          <p>ServiceTrackr shares SalesTrackr's existing customer data and storage. No separate database or backup setup is needed.</p>
           <dl><dt>Drive root</dt><dd>SalesTrackr</dd><dt>Combined backups</dt><dd>SalesTrackr / Backups</dd>
             <dt>Product files</dt><dd>SalesTrackr / Products / Part number - Product name</dd>
             <dt>Products spreadsheet</dt><dd>SalesTrackr / ProductTrackr Directory.xlsx</dd></dl>
@@ -259,9 +261,9 @@ function BackupRecovery({ settings, onSettings }: { settings: BackupSettings; on
       </div>
       <p>Portable, plain ZIP archives containing JSON. {demo ? 'Created locally for preview only.' : 'Saved directly to your private Drive folder, without a browser download step.'} These archives are not encrypted; keep them private.</p>
       <p>New backups contain readable <code>accounts.json</code>, <code>contacts.json</code> and <code>sales-records.json</code>. Each includes current data and full revision history. The manifest records backup details, counts and integrity checks.</p>
-      {settings.storageBackend === 'firestore' && <p>Engineers, service records and report metadata are included in <code>engineers.json</code>, <code>service-records.json</code> and <code>service-attachments.json</code>. Next Service is rebuilt on restore. Report bytes remain in Drive: a backup cannot recreate a permanently deleted file or lost Google authorization.</p>}
-      {settings.includesManufacturing && <p><strong>Both Trackrs are included.</strong> The combined ZIP contains <code>salestrackr.zip</code> and <code>producttrackr.zip</code>, with a verified shared manifest. Product data, process links, manufacturing jobs, activity history and Drive-folder links are included. Actual Drive drawings/files stay in Drive.</p>}
-      {settings.includesManufacturing && <p>Separate legacy backups are left untouched. This recovery page accepts only combined backups so restoring one Trackr cannot erase the other. Existing verified product-folder connections take precedence over recovered copies.</p>}
+      {settings.storageBackend === 'firestore' && <p>Engineers, service records, report metadata and service plans (including completed and cancelled plans) are included in <code>engineers.json</code>, <code>service-records.json</code>, <code>service-attachments.json</code> and <code>service-plans.json</code>. Next Service is rebuilt on restore. Report bytes remain in Drive: a backup cannot recreate a permanently deleted file or lost Google authorization.</p>}
+      {settings.includesManufacturing && <p><strong>All three Trackrs are included.</strong> The combined ZIP contains <code>salestrackr.zip</code> (including ServiceTrackr data) and <code>producttrackr.zip</code>, with a verified shared manifest. Product data, process links, manufacturing jobs, activity history and Drive-folder links are included. Actual Drive drawings/files stay in Drive.</p>}
+      {settings.includesManufacturing && <p>Separate legacy backups are left untouched. This recovery page accepts only combined backups to keep sales, service and product data together. Existing verified product-folder connections take precedence over recovered copies.</p>}
       <dl className="backup-summary"><div><dt>Backup location</dt><dd>{settings.location}</dd></div><div><dt>Last backup</dt><dd>{dateTime(settings.lastBackupAt)}</dd></div></dl>
       {settings.lastError && <Alert>Last backup error: {settings.lastError}</Alert>}
       <button className="button primary" disabled={!!busy || disabled || !settings.canBackup || restoreUnconfirmed} onClick={() => void createBackup()}><HardDrive size={16} />{backupUnconfirmed ? 'Retry same backup' : demo ? 'Create simulated backup' : 'Back up now to Drive'}</button>
@@ -285,9 +287,9 @@ function BackupRecovery({ settings, onSettings }: { settings: BackupSettings; on
     </section>
     <section className="panel details-panel settings-section" aria-label="Restore workspace">
       <h2>Restore workspace</h2>
-      <Alert tone="warning">Full rollback, not a merge. {settings.includesManufacturing ? 'BOTH SalesTrackr and ProductTrackr will be replaced: accounts, contacts, sales records, products, operations, suppliers, manufacturing jobs, folder links and all history.' : 'All current accounts, contacts, sales records and revision history will be replaced by the selected backup.'} Changes made after that backup will no longer be live.</Alert>
+      <Alert tone="warning">Full rollback, not a merge. {settings.includesManufacturing ? 'SalesTrackr, ProductTrackr and ServiceTrackr data will be replaced: accounts, contacts, sales records, engineers, service records, report links, products, operations, suppliers, manufacturing jobs, folder links and all history.' : 'All current accounts, contacts, sales records and revision history will be replaced by the selected backup.'} Changes made after that backup will no longer be live.</Alert>
       <p>The server saves current state as a pre-restore recovery backup, stages and verifies the restored data, then switches the live workspace atomically. After confirmed success this page reloads to discard old forms.</p>
-      {settings.storageBackend === 'firestore' && <Alert tone="warning">Engineers, service records and report links also roll back. An older backup may contain none of them; newer entries leave the live workspace but remain in the pre-restore safety backup. Existing Drive files are never deleted.</Alert>}
+      {settings.storageBackend === 'firestore' && <Alert tone="warning">Engineers, service records, service plans and report links also roll back. An older backup may contain none of them; newer entries leave the live workspace but remain in the pre-restore safety backup. Existing Drive files are never deleted.</Alert>}
       {!demo && <p>Selecting a Drive backup fetches and validates that archive on the server when you preview it. Nothing is restored until you explicitly confirm.</p>}
       <div className="form-grid restore-selection">
         <Field label={demo ? 'Choose a simulated backup' : 'Choose a Drive backup'}><select value={backupId} disabled={locked || disabled || !settings.canRestore} onChange={event => {

@@ -337,8 +337,10 @@ class SharedBackupManager(BackupManager):
                 "Both current workspaces are backed up and restored datasets verified before activation.",
                 "Both workspaces switch together; all old forms must be reloaded.",
                 "Drive drawings and files are not inside the ZIP and are never deleted by recovery.",
-                "Engineers, service records and report links roll back to this backup; older backups "
-                "may contain none. Next Service is rebuilt from the restored completed services.",
+                "Engineers, service records, service plans and report links roll back to this backup; "
+                "older backups may contain none. Next Service is rebuilt from restored plans.",
+                "Duplicate scheduled plans for the same customer, machine and date are consolidated. "
+                "The oldest plan stays scheduled; extras are cancelled with notes and history retained.",
             ],
         }
 
