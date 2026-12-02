@@ -1,6 +1,6 @@
 """Revisioned service work and independent daily service plans."""
 
-from datetime import date, datetime
+from datetime import date
 
 from fastapi import APIRouter, Query, Request
 
@@ -26,10 +26,6 @@ def target_key(account_id, machine_id):
     return digest([account_id, machine_id or ""])
 
 
-def manual_plan_id(account_id, machine_id):
-    return "service-plan-" + target_key(account_id, machine_id)
-
-
 def manual_plan_projection(raw):
     data = raw["data"]
     return {
@@ -52,30 +48,6 @@ def service_projection(raw):
                                    raw["entityId"])).casefold(),
         "serviceTarget": target_key(data["accountId"], data.get("machineId")),
     }
-
-
-def current_plan(rows):
-    eligible = [row for row in rows if row.get("status") == "completed"
-                and not row.get("discarded") and not row.get("conflicted")]
-    row = max(eligible, key=lambda value: (
-        value["finishedOn"], value["completedAt"], value["entityId"],
-    )) if eligible else None
-    manual = next((value for value in rows if value.get("kind") == "service_plan"
-                   and value.get("active") and not value.get("conflicted")), None)
-    if manual and (not row or datetime.fromisoformat(manual["plannedAt"])
-                   > datetime.fromisoformat(row["completedAt"])):
-        return {
-            **{key: manual.get(key) for key in (
-                "entityId", "accountId", "machineId", "machineName", "nextServiceOn", "suggestion",
-            )},
-            "finishedOn": row["finishedOn"] if row else None,
-            "source": "manual", "revisionId": manual["heads"][0],
-        }
-    if not row:
-        return None
-    return {key: row.get(key) for key in (
-        "entityId", "accountId", "machineId", "machineName", "finishedOn", "nextServiceOn", "suggestion",
-    )}
 
 
 def prepare_service_write(repo, revision):

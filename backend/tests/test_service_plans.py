@@ -58,21 +58,39 @@ def test_multiple_dates_are_atomic_idempotent_and_independently_editable(client,
     assert client.get("/api/next-service?status=invalid").status_code == 422
 
 
+def test_full_date_batch_does_not_limit_total_plans(client, repo):
+    account = save(client, repo, "/accounts", {"name": "Full scheduling batch"})
+    dates = [
+        (datetime(2032, 12, 1) + timedelta(days=index)).date().isoformat()
+        for index in range(31)
+    ]
+    save(client, repo, "/next-service", {
+        "accountId": account["entityId"], "dates": list(reversed(dates)),
+    })
+    plans = client.get("/api/next-service?limit=200").json()["items"]
+    assert [plan["nextServiceOn"] for plan in plans] == dates
+    assert len({plan["entityId"] for plan in plans}) == 31
+    assert repo.control["entityCounts"]["service_plan"] == 31
+    manual_plan(client, repo, account["entityId"], nextServiceOn="2033-01-01")
+    assert client.get("/api/next-service").json()["total"] == 32
+
+
 @pytest.mark.parametrize("dates", [[], ["2032-12-10", "2032-12-10"], ["2032-02-30"],
-                                 ["2032-12-10"] * 32])
+                                 [(datetime(2032, 12, 1) + timedelta(days=index)).date().isoformat()
+                                  for index in range(32)]])
 def test_invalid_date_batch_never_partially_saves(client, repo, dates):
     account = save(client, repo, "/accounts", {"name": "Invalid scheduling input"})
     save(client, repo, "/next-service", {"accountId": account["entityId"], "dates": dates}, expected=422)
     assert repo.list("service_plan") == []
 
 
-def test_legacy_upgrade_preserves_visible_dates_and_original_history(client, repo):
+def test_plan_index_rebuild_preserves_plans_without_converting_record_dates(client, repo):
     worker = engineer(client, repo)
     first = stage(client, repo, service(client, repo, assigned=[worker]), "in_progress")
     first = stage(client, repo, first, "completed", activities="Original service", nextServiceOn="2034-01-02")
-    second = stage(client, repo, service(client, repo, assigned=[worker]), "in_progress")
-    second = stage(client, repo, second, "completed", activities="No next date")
-    original = [raw for raw in repo.snapshot()[0] if raw["entityType"] != "service_plan"]
+    manual, _ = manual_plan(client, repo, first["data"]["accountId"], nextServiceOn="2034-02-02")
+    original = [raw for raw in repo.snapshot()[0]
+                if raw["entityType"] != "service_plan" or raw["entityId"] == manual["entityId"]]
     namespace, stats = repo.stage(original)
     repo.workspace.update({
         **stats, "activeDataset": namespace.id, "servicePlanIndex": firestore.DELETE_FIELD,
@@ -85,37 +103,15 @@ def test_legacy_upgrade_preserves_visible_dates_and_original_history(client, rep
     assert repo.workspace.get().to_dict().get("servicePlanIndex") != 3
     repo.sync()
     plans = client.get("/api/next-service").json()["items"]
-    assert len(plans) == 1 and plans[0]["nextServiceOn"] == "2034-01-02"
-    assert plans[0]["entityId"] != first["entityId"]
+    assert len(plans) == 1 and plans[0]["nextServiceOn"] == "2034-02-02"
+    assert plans[0]["entityId"] == manual["entityId"]
     after = {raw["id"]: digest(raw) for raw in repo.snapshot()[0]}
-    assert all(after[raw["id"]] == digest(raw) for raw in original)
+    assert after == {raw["id"]: digest(raw) for raw in original}
     assert repo.control["servicePlanIndex"] == 3
     repo.sync()
     assert {raw["id"]: digest(raw) for raw in repo.snapshot()[0]} == after
     save(client, repo, f"/service-records/{first['entityId']}/discard", {"reason": "History retained"}, first)
     assert client.get("/api/next-service").json()["items"] == plans
-
-
-def test_legacy_manual_override_does_not_restore_superseded_dates(client, repo):
-    from backend.app.service_plans import upgrade_legacy_plans
-    from backend.app.service_records import manual_plan_id
-
-    worker = engineer(client, repo)
-    record = stage(client, repo, service(client, repo, assigned=[worker]), "in_progress")
-    record = stage(client, repo, record, "completed", activities="Original", nextServiceOn="2034-01-02")
-    manual, _ = manual_plan(client, repo, record["data"]["accountId"], nextServiceOn="2034-02-02")
-    old_id = manual_plan_id(record["data"]["accountId"], None)
-    original = [raw for raw in repo.snapshot()[0] if raw["entityType"] != "service_plan"]
-    original.append({**manual, "entityId": old_id})
-    upgraded = upgrade_legacy_plans(original)
-    assert upgraded == original
-    namespace, _ = repo.stage(original, legacy_service_plans=True)
-    plans = [row.to_dict() for row in namespace.collection("nextServicePlans").stream()]
-    assert len(plans) == 1 and plans[0]["nextServiceOn"] == "2034-02-02"
-    older_manual = {**original[-1], "createdAt": "2000-01-01T00:00:00+00:00"}
-    upgraded = upgrade_legacy_plans([*original[:-1], older_manual])
-    assert len(upgraded) == len(original) + 2
-    assert upgrade_legacy_plans(upgraded) == upgraded
 
 
 def test_duplicate_dates_block_the_entire_batch_moves_and_reopening(client, repo):

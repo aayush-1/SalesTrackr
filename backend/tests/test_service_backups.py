@@ -250,18 +250,14 @@ def test_older_service_archives_remain_readable_and_restorable(client, repo, ver
     stage(client, repo, visit, "completed", activities="Older completed visit", nextServiceOn="2034-04-04")
     revisions, control = repo.snapshot()
     revisions = [raw for raw in revisions if raw["entityType"] != "service_plan"]
-    expected_date = "2034-04-04"
     if version == 4:
-        from backend.app.service_records import manual_plan_id
-
         old_manual, _ = manual_plan(client, repo, visit["data"]["accountId"], nextServiceOn="2034-05-05")
         old_manual = {
-            **old_manual, "entityId": manual_plan_id(visit["data"]["accountId"], None),
+            **old_manual, "entityId": "service-plan-" + digest([visit["data"]["accountId"], ""]),
             "action": "set_manual_plan",
             "data": {key: value for key, value in old_manual["data"].items() if key != "completedOn"},
         }
         revisions.append(old_manual)
-        expected_date = "2034-05-05"
     content, manifest = archive(revisions, source="manual", operation_id="older-service-fixture",
                                 actor="local-demo", control=control)
     manifest["version"] = version
@@ -284,9 +280,12 @@ def test_older_service_archives_remain_readable_and_restorable(client, repo, ver
     preview = recovery.inspect(old_content, "local-demo")
     recovery.restore(old_content, "local-demo", preview["token"], "RESTORE", uuid4().hex)
     plans = client.get("/api/next-service").json()["items"]
-    assert len(plans) == 1 and plans[0]["nextServiceOn"] == expected_date
+    if version == 4:
+        assert len(plans) == 1 and plans[0]["nextServiceOn"] == "2034-05-05"
+    else:
+        assert plans == []
     after = {raw["id"]: raw for raw in repo.snapshot()[0]}
-    assert all(after[raw["id"]] == raw for raw in revisions)
+    assert after == {raw["id"]: raw for raw in revisions}
     assert client.get(f"/api/entities/service_plan/{manual['entityId']}").status_code == 404
     safety = next(row for row in recovery.rows() if row["source"] == "pre-restore")
     assert manual["id"] in {row["id"] for row in read_archive(recovery.get(safety["id"])[0])[0]}

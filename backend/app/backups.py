@@ -726,11 +726,6 @@ class BackupManager:
         if "service_record" not in manifest.get("counts", {}):
             warnings.append("This older backup contains no service data; newer service entries leave "
                             "the live workspace and are preserved in the pre-restore safety backup.")
-        elif manifest["version"] < 5:
-            warnings.append(
-                "Older visible next-service dates become independent plans. Preview counts describe "
-                "the archive; restored plan counts may increase without changing original service history."
-            )
         if manifest.get("legacy"):
             warnings.append(
                 "Legacy JSON did not record its backup time; the displayed timestamp is validation time."
@@ -813,11 +808,7 @@ class BackupManager:
             recovery = self.backup(
                 recovery_id, actor, source="pre-restore", prune=False, restore_write_id=write_id,
             )
-            stage_options = (
-                {"legacy_service_plans": manifest["version"] < 5}
-                if manifest["format"] == "salestrackr-backup" else {}
-            )
-            target, statistics = self.repo.stage(revisions, **stage_options)
+            target, statistics = self.repo.stage(revisions)
 
             @firestore.transactional
             def activate(transaction):

@@ -279,15 +279,14 @@ class FirestoreRepository:
         )
 
     def _upgrade_service_plans(self):
-        from .service_plans import consolidate_plans, plan_entry, upgrade_legacy_plans
+        from .service_plans import consolidate_plans, plan_entry
 
         if self.control.get("servicePlanIndex") == 3:
             return
         revisions, before = self.snapshot()
         namespace, generation = self.namespace, self.generation
         known = {raw["id"] for raw in revisions}
-        upgraded = upgrade_legacy_plans(revisions) if before.get("servicePlanIndex", 0) < 2 else revisions
-        additions = [raw for raw in consolidate_plans(upgraded) if raw["id"] not in known]
+        additions = [raw for raw in consolidate_plans(revisions) if raw["id"] not in known]
         payloads = {raw["id"]: self._store_payload(raw) for raw in additions}
 
         def guard(control, sequence):
@@ -967,11 +966,9 @@ class FirestoreRepository:
             "Data changed during the backup. Please retry when saves have finished.", 409, "backup_busy"
         )
 
-    def stage(self, revisions, *, legacy_service_plans=False):
-        from .service_plans import consolidate_plans, plan_entry, upgrade_legacy_plans
+    def stage(self, revisions):
+        from .service_plans import consolidate_plans, plan_entry
 
-        if legacy_service_plans:
-            revisions = upgrade_legacy_plans(revisions)
         revisions = consolidate_plans(revisions)
         groups = {}
         for raw in revisions:

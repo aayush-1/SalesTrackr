@@ -1,4 +1,4 @@
-"""Independent daily plans, including lossless upgrade of the old single-plan view."""
+"""Independent daily plans and history-preserving duplicate consolidation."""
 
 from datetime import datetime
 
@@ -102,46 +102,3 @@ def additional_plans(repo, revision, dates):
             and (old.get("status") != "completed" or old.get("nextServiceOn") != data["nextServiceOn"])):
         return [new_plan(revision, data["nextServiceOn"])]
     return []
-
-
-def upgrade_legacy_plans(revisions):
-    from .firestore_storage import projection
-    from .service_records import current_plan
-
-    groups = {}
-    for raw in revisions:
-        groups.setdefault(raw["entityId"], []).append(raw)
-    targets = {}
-    current = {}
-    for entity, versions in groups.items():
-        heads = history_heads(versions)
-        if len(heads) != 1:
-            continue
-        raw = next(raw for raw in versions if raw["id"] in heads)
-        current[entity] = raw
-        if (raw["entityType"] == "service_record" or raw["entityType"] == "service_plan"
-                and entity.startswith("service-plan-")):
-            row = projection(versions)
-            targets.setdefault(row["serviceTarget"], []).append(row)
-    added = []
-    for target, rows in targets.items():
-        plan = current_plan(rows)
-        if plan and plan.get("nextServiceOn") and plan.get("source") != "manual":
-            entity_id = "legacy-plan-" + target
-            if entity_id not in groups:
-                added.append(new_plan(current[plan["entityId"]], plan["nextServiceOn"],
-                                      entity_id=entity_id, action="preserve_legacy_plan"))
-        for row in rows:
-            if row["kind"] != "service_plan" or not row.get("active"):
-                continue
-            if plan and plan["entityId"] == row["entityId"]:
-                continue
-            raw = current[row["entityId"]]
-            added.append({
-                **raw, "id": "plan-upgrade-" + digest(raw["id"]), "parents": [raw["id"]],
-                "action": "preserve_superseded_plan",
-                "reason": "Already superseded before independent planning.",
-                "fingerprint": digest(["preserve_superseded_plan", raw["id"]]),
-                "data": {**raw["data"], "active": False},
-            })
-    return [*revisions, *added]

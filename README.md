@@ -486,9 +486,9 @@ Backup format 3 added `engineers.json`, `service-records.json` and
 `service-attachments.json`, including full revision history and file/folder references.
 Format 4 added `service-plans.json`; format 5 preserves independent plans and their
 scheduled/completed/cancelled states. Formats 1-4 remain readable without altering
-their original checksums. Existing visible next-service dates migrate to independent
-plans on upgrade or older-backup restore. Previously superseded dates do not reappear;
-original visit history is unchanged. Legacy archive counts precede this conversion.
+their original checksums. Restore recovers the plan records actually present in the
+archive; it does not convert dates in service records into plans. Original visit
+history remains unchanged.
 ServiceTrackr data remains inside `salestrackr.zip`;
 the combined backup format and two underlying database workspaces are unchanged.
 Combined recovery restores sales, service and product data atomically
