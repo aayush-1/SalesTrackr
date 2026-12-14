@@ -9,6 +9,7 @@ import type {
   ManufacturingRecordHistory, ManufacturingRecordPage, ManufacturingRecordPreview, ManufacturingRecordStatus,
   ManufacturingRecordSummary, ManufacturingRecordView, ManufacturingWorkStep, Product, WorkAssignment,
 } from '../manufacturing-types';
+import { AssignmentEditor } from './manufacturing-assignment';
 
 const labels: Record<ManufacturingRecordView | 'pending', string> = {
   active: 'Work in process', all: 'All records', ready: 'Awaiting assignment',
@@ -196,7 +197,7 @@ function RecordActionForm({ detail, action, undoStep, onClose, onSaved }: {
       {action === 'cancel' && <Alert tone="warning">This job will stop. Its completed work and history stay available, but the record cannot be advanced again.</Alert>}
       {action === 'undo' && <Alert tone="warning">Reopen only this last completed operation with its recorded supplier. The earlier completion stays in history.</Alert>}
       <div className="form-grid">{isAssignment && <>
-        <Field label="Responsible supplier" wide hint="Only suppliers currently linked to this source Product operation can be selected.">
+        <Field label="Responsible supplier" wide hint={detail.removedSourceStep ? 'Supplier choices retained for this removed operation can be selected.' : 'Only suppliers currently linked to this source Product operation can be selected.'}>
           <select required disabled={locked} value={supplierId} onChange={event => { setSupplier(event.target.value); setContact(''); }}>
             <option value="">Choose a linked supplier</option>{detail.eligibleSuppliers.map(choice => <option key={choice.supplier.id} value={choice.supplier.id}>
               {choice.supplier.name}{choice.primary ? ' · Suggested primary' : ''}{choice.supplier.relationship === 'internal' ? ' (in-house)' : choice.supplier.type === 'individual' ? ' (individual)' : ''}
@@ -252,6 +253,7 @@ function RecordDetailContent({ detail, error, refreshing }: { detail: Manufactur
   const { record } = detail;
   const { refresh } = useManufacturing();
   const [dialog, setDialog] = useState<{ action: ManufacturingRecordAction; detail: ManufacturingRecordDetail; undoStep: ManufacturingWorkStep | null } | null>(null);
+  const [addingSupplier, setAddingSupplier] = useState(false);
   const current = record.currentIndex === null ? null : record.operations[record.currentIndex];
   const undoIndex = record.status === 'completed' ? record.operations.length - 1 : record.status === 'ready' && record.currentIndex! > 0 ? record.currentIndex! - 1 : null;
   const undoStep = undoIndex === null ? null : record.operations[undoIndex];
@@ -286,8 +288,10 @@ function RecordDetailContent({ detail, error, refreshing }: { detail: Manufactur
         <section className="panel bt-current-work"><span className="eyebrow">{record.active ? 'CURRENT OPERATION' : 'RECORD STATUS'}</span>
           <h2>{current?.name || 'All operations complete'}</h2><Status status={record.status} />
           {current?.assignment ? <Responsibility assignment={current.assignment} /> : record.status === 'ready' && <p>No supplier has started this operation.</p>}
+          {detail.removedSourceStep && <><Alert tone="warning">This operation was removed from the product. This record keeps its original route and retained supplier choices.</Alert>
+            <button className="button full" disabled={refreshing} onClick={() => setAddingSupplier(true)}>Add supplier for existing records</button></>}
           {record.status === 'ready' && <>
-            {(detail.eligibilityError || !detail.eligibleSuppliers.length) && <Alert tone="warning">{detail.eligibilityError || 'No suppliers are linked to this source operation yet.'} Add a supplier in the <Link to={`${productLink(record.productId)}#step-${current!.sourceStepId}`}>Product process</Link>, then refresh this record.</Alert>}
+            {(detail.eligibilityError || !detail.eligibleSuppliers.length) && <Alert tone="warning">{detail.eligibilityError || 'No suppliers are linked to this source operation yet.'} {detail.removedSourceStep ? 'Use Add supplier for existing records to continue.' : <>Add a supplier in the <Link to={`${productLink(record.productId)}#step-${current!.sourceStepId}`}>Product process</Link>, then refresh this record.</>}</Alert>}
             <button className="button primary full" disabled={refreshing || !!detail.eligibilityError || !detail.eligibleSuppliers.length} onClick={() => open('assign')}>Assign & start<ArrowRight size={15} /></button>
           </>}
           {record.status === 'in_progress' && <div className="bt-current-actions"><button className="button primary full" disabled={refreshing} onClick={() => open('complete')}><Check size={16} />Complete operation</button>
@@ -308,6 +312,7 @@ function RecordDetailContent({ detail, error, refreshing }: { detail: Manufactur
     <RecordHistory recordId={record.id} />
     {dialog && <RecordActionForm detail={dialog.detail} action={dialog.action} undoStep={dialog.undoStep}
       onClose={() => setDialog(null)} onSaved={() => { setDialog(null); refresh(); }} />}
+    {addingSupplier && detail.removedSourceStep && <AssignmentEditor step={detail.removedSourceStep} onClose={() => setAddingSupplier(false)} />}
   </>;
 }
 

@@ -83,6 +83,22 @@ def manufacturing_router(settings, shared_recovery):
     def add_step(product_id: Identifier, body: Command, request: Request):
         return mutate(request, "add-step", product_id, body)
 
+    @router.post("/products/{product_id}/steps/{step_id}/remove")
+    def remove_step(product_id: Identifier, step_id: Identifier, body: Command, request: Request):
+        if body.id != step_id:
+            raise Problem("The step identifier does not match.")
+        return mutate(request, "remove-step", product_id, body)
+
+    @router.get("/products/{product_id}/steps/{step_id}/removal-check")
+    def removal_check(product_id: Identifier, step_id: Identifier):
+        return repo().removal_check(product_id, step_id)
+
+    @router.post("/operations/{operation_id}/delete")
+    def delete_operation(operation_id: Identifier, body: Command, request: Request):
+        if body.id != operation_id:
+            raise Problem("The operation identifier does not match.")
+        return mutate(request, "delete-operation", operation_id, body)
+
     @router.post("/products/{product_id}/stock")
     def adjust_stock(product_id: Identifier, body: Command, request: Request):
         if body.id != product_id:

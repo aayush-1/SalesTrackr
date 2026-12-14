@@ -56,6 +56,126 @@ async function assign(page: Page, supplierId: string, contactId?: string) {
   await expect(page.locator('.bt-current-work .bt-record-status')).toHaveText('In progress');
 }
 
+test('removing a product operation changes only new records and unused master deletion preserves old jobs', async ({ page, request }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const source = await process(request, 'OperationRemoval');
+  const oldId = await job(request, source.productId);
+  const original = await source.getProduct();
+  const removed = original.steps[2];
+  const operationUrl = `/manufacturing/operations/${removed.operationId}`;
+  await page.goto(operationUrl);
+  await expect(page.getByRole('button', { name: 'Delete operation', exact: true })).toBeDisabled();
+  await page.goto(`/manufacturing/products/${source.productId}`);
+  const remove = page.getByRole('button', { name: 'Remove OperationRemoval Inspection from product', exact: true });
+  await remove.click();
+  let modal = page.getByRole('dialog', { name: 'Remove operation from product', exact: true });
+  await expect(modal).toContainText('Existing records keep their copied route');
+  await expect(modal.getByRole('alert')).toContainText('Awaiting assignment');
+  await expect(modal.getByRole('button', { name: 'Remove operation from product', exact: true })).toBeDisabled();
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.locator('.bt-step')).toHaveCount(3);
+  await page.goto(`/manufacturing/records/${oldId}`);
+  await assign(page, source.companyId, source.contactId);
+  await page.goto(`/manufacturing/products/${source.productId}`);
+  await remove.click();
+  await expect(modal.getByRole('alert')).toContainText('In progress');
+  await expect(modal.getByRole('link')).toHaveText((await detail(request, oldId)).record.number);
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await page.goto(`/manufacturing/records/${oldId}`);
+  await action(page, 'Complete operation');
+  for (let index = 0; index < 2; index++) {
+    await assign(page, source.companyId, source.contactId);
+    await action(page, 'Complete operation');
+  }
+  const old = (await detail(request, oldId)).record;
+  expect(old.status).toBe('completed');
+  await page.goto(`/manufacturing/products/${source.productId}`);
+  let dropped = false;
+  await page.route(`**/api/manufacturing/products/${source.productId}/steps/${removed.id}/remove`, async route => {
+    if (!dropped) {
+      dropped = true; const committed = await route.fetch(); expect(committed.ok()).toBe(true); await route.abort();
+    } else await route.continue();
+  });
+  await remove.click();
+  await modal.getByRole('button', { name: 'Remove operation from product', exact: true }).click();
+  await expect(modal.getByRole('alert')).toContainText('retry the same change');
+  await expect(modal.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+  await modal.getByRole('button', { name: 'Retry same removal', exact: true }).click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.locator('.bt-step')).toHaveCount(2);
+  await page.reload();
+  expect((await source.getProduct()).steps.map(s => s.id)).toEqual(original.steps.slice(0, 2).map(s => s.id));
+  expect((await detail(request, oldId)).record).toEqual(old);
+  await page.goto(operationUrl);
+  await page.getByRole('button', { name: 'Delete operation', exact: true }).click();
+  modal = page.getByRole('dialog', { name: 'Delete operation', exact: true });
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'OperationRemoval Inspection', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete operation', exact: true }).click();
+  await modal.getByRole('button', { name: 'Delete operation', exact: true }).click();
+  await expect(page).toHaveURL(/\/manufacturing\/operations$/);
+  expect((await request.get(`/api/manufacturing/operations/${removed.operationId}`)).status()).toBe(404);
+  const additional = await write(request, '/suppliers', { name: 'Retained process workshop', type: 'individual' });
+  await page.goto(`/manufacturing/records/${oldId}`);
+  await action(page, 'Undo last completion', async () => { await page.getByLabel('Reason', { exact: true }).fill('Correct the completed inspection'); });
+  await expect(page.getByText('This operation was removed from the product.', { exact: false })).toBeVisible();
+  await expect(page.locator('.bt-execution-timeline > li')).toHaveCount(3);
+  await page.getByRole('button', { name: 'Add supplier for existing records', exact: true }).click();
+  await page.getByLabel('Manufacturing supplier', { exact: true }).selectOption(additional);
+  await page.getByRole('dialog').getByRole('button', { name: 'Assign supplier', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await action(page, 'Reassign supplier', async () => {
+    await page.getByLabel('Responsible supplier', { exact: true }).selectOption(additional);
+    await page.getByLabel('Reason', { exact: true }).fill('Use the retained workshop');
+  });
+  await action(page, 'Complete operation');
+  await expect(page.locator('.bt-current-work')).toContainText('All operations complete');
+  await page.goto(`/manufacturing/records/new?productId=${source.productId}`);
+  await expect(page.locator('.bt-route-preview li')).toHaveCount(2);
+  await expect(page.locator('.bt-route-preview')).not.toContainText('OperationRemoval Inspection');
+  await page.getByLabel('Quantity *', { exact: true }).fill('2');
+  await page.getByRole('button', { name: 'Create manufacturing record', exact: true }).click();
+  await expect(page.locator('.bt-execution-timeline > li')).toHaveCount(2);
+  expect(errors).toEqual([]);
+});
+
+test('a job created after the removal check still blocks removal on the server', async ({ page, request }) => {
+  const source = await process(request, 'ConcurrentRemoval', false);
+  const original = await source.getProduct();
+  const removed = original.steps[0];
+  await page.goto(`/manufacturing/products/${source.productId}`);
+  await page.getByRole('button', { name: 'Remove ConcurrentRemoval Raw material from product', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Remove operation from product', exact: true });
+  const remove = modal.getByRole('button', { name: 'Remove operation from product', exact: true });
+  await expect(remove).toBeEnabled();
+  const id = await job(request, source.productId);
+  await remove.click();
+  await expect(modal.getByRole('alert')).toContainText('unfinished manufacturing records');
+  await expect(modal.getByRole('alert')).toContainText((await detail(request, id)).record.number);
+  expect((await source.getProduct()).steps.map(s => s.id)).toEqual(original.steps.map(s => s.id));
+  expect((await detail(request, id)).record.operations[0].sourceStepId).toBe(removed.id);
+  for (const width of [320, 390, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+});
+
+test('removing the final unused product operation warns before leaving an empty process', async ({ page, request }) => {
+  const productId = await write(request, '/products', { name: 'Single operation part' });
+  const operationId = await write(request, '/operations', { name: 'Single operation' });
+  await write(request, `/products/${productId}/steps`, { operationId }, 1);
+  await page.goto(`/manufacturing/products/${productId}`);
+  await page.getByRole('button', { name: 'Remove Single operation from product', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Remove operation from product', exact: true });
+  await expect(modal).toContainText('This product will have no operations.');
+  await modal.getByRole('button', { name: 'Remove operation from product', exact: true }).click();
+  await expect(modal).toHaveCount(0);
+  await expect(page.getByText("Build this product's process", { exact: true })).toBeVisible();
+  await page.goto(`/manufacturing/operations/${operationId}`);
+  await expect(page.getByRole('button', { name: 'Delete operation', exact: true })).toBeEnabled();
+});
+
 test('supplier work sheet shows one supplier entry and opens its current manufacturing jobs', async ({ page, request }) => {
   const source = await process(request, 'SupplierSheet');
   const id = await job(request, source.productId);

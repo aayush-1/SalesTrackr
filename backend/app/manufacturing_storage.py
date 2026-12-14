@@ -8,7 +8,7 @@ from google.api_core.exceptions import AlreadyExists
 from google.auth.credentials import AnonymousCredentials
 from google.cloud import firestore
 
-from .domain import Problem, now
+from .domain import Model, Problem, now
 from .manufacturing_compat import LEGACY_COLLECTIONS, canonical_counts, canonical_data
 from .manufacturing_domain import (
     MODELS,
@@ -25,6 +25,10 @@ from .storage import digest
 
 def deleted_record_receipt(record_id):
     return f"deleted-{digest({'manufacturingRecord': record_id})}"
+
+
+def deleted_operation_receipt(operation_id):
+    return f"deleted-{digest({'manufacturingOperation': operation_id})}"
 
 
 class ManufacturingRepository:
@@ -402,6 +406,28 @@ class ManufacturingRepository:
             rows.extend(self.required(item) for item in self.client.get_all(refs[start:start + 100]))
         return rows
 
+    def removal_blockers(self, product_id, step_id, transaction=None):
+        return sorted(
+            [
+                {"id": row["id"], "number": row["number"], "status": row["status"]}
+                for row in self.query("manufacturingRecords", "productId", product_id, transaction)
+                if row["status"] in ("ready", "in_progress")
+                and any(step["sourceStepId"] == step_id for step in row["operations"])
+            ],
+            key=lambda row: row["number"],
+        )
+
+    def removal_check(self, product_id, step_id):
+        for _ in range(3):
+            before = self.workspace.get().to_dict()
+            product = self.read("products", product_id)
+            if step_id not in product["stepIds"]:
+                raise Problem("This operation is not part of this product process.", 409, "step_not_linked")
+            blockers = self.removal_blockers(product_id, step_id)
+            if before == self.workspace.get().to_dict():
+                return {"recordCount": len(blockers), "records": blockers[:10], **self.meta()}
+        raise Problem("Manufacturing data changed while loading. Please refresh.", 409, "read_changed")
+
     def detail(self, kind, entity_id):
         for _ in range(3):
             before = self.workspace.get().to_dict()
@@ -414,15 +440,28 @@ class ManufacturingRepository:
                 steps = self.batch("steps", entity["stepIds"])
                 by_id = {step["id"]: step for step in steps}
                 result["steps"] = [by_id[key] for key in entity["stepIds"]]
-                result["assignments"] = self.query("assignments", "productId", entity_id)
+                result["assignments"] = [
+                    row for row in self.query("assignments", "productId", entity_id)
+                    if row["stepId"] in entity["stepIds"]
+                ]
                 result["products"] = [entity]
             elif kind == "operations":
-                result["steps"] = self.query("steps", "operationId", entity_id)
+                result["steps"] = [
+                    row for row in self.query("steps", "operationId", entity_id)
+                    if not row.get("removedAt")
+                ]
                 result["operations"] = [entity]
             else:
                 field = "supplierId" if kind == "suppliers" else "contactId"
                 result["assignments"] = self.query("assignments", field, entity_id)
-                result["steps"] = self.batch("steps", [a["stepId"] for a in result["assignments"]])
+                result["steps"] = [
+                    row for row in self.batch("steps", [a["stepId"] for a in result["assignments"]])
+                    if not row.get("removedAt")
+                ]
+                active_steps = {row["id"] for row in result["steps"]}
+                result["assignments"] = [
+                    row for row in result["assignments"] if row["stepId"] in active_steps
+                ]
                 if kind == "suppliers":
                     result["suppliers"] = [entity]
                     result["contacts"] = self.query("contacts", "supplierId", entity_id)
@@ -468,6 +507,13 @@ class ManufacturingRepository:
                 )
             if control.get("pendingRecordCleanup"):
                 raise Problem("Resume ProductTrackr record cleanup before saving.", 503, "cleanup_pending")
+            if action == "create:operations" and self.ref(
+                "writes", deleted_operation_receipt(body.id),
+            ).get(transaction=transaction).exists:
+                raise Problem(
+                    "This operation was deleted. Create a new operation instead.",
+                    410, "operation_deleted",
+                )
             if action.startswith("record:"):
                 marker = self.ref("writes", deleted_record_receipt(body.id)).get(
                     transaction=transaction,
@@ -525,6 +571,26 @@ class ManufacturingRepository:
             data = StockAdjustment.model_validate(body.data)
             return inventory.manual(product, data, body, actor), []
 
+        if action == "delete-operation":
+            Model.model_validate(body.data)
+            operation = self.read("operations", target, tx)
+            self.check(operation, body.baseVersion)
+            if any(not row.get("removedAt") for row in self.query("steps", "operationId", target, tx)):
+                raise Problem(
+                    "Remove this operation from every product before deleting it.",
+                    409, "operation_in_use",
+                )
+            writes.append((self.ref("writes", deleted_operation_receipt(target)), {
+                "fingerprint": digest({"deletedManufacturingOperation": target}),
+                "result": {
+                    "id": target, "workspaceId": self.workspace.id,
+                    "generation": self.control["generation"],
+                },
+                "createdAt": now(),
+            }))
+            deletes.append(self.ref("operations", target))
+            return writes, deletes
+
         if action.startswith("create:") or action.startswith("edit:"):
             verb, kind = action.split(":")
             schema = NewProduct if kind == "products" and verb == "create" else MODELS[kind]
@@ -573,7 +639,7 @@ class ManufacturingRepository:
                 ))
             return writes, deletes
 
-        if action in ("add-step", "reorder"):
+        if action in ("add-step", "reorder", "remove-step"):
             product = self.read("products", target, tx)
             self.check(product, body.baseVersion)
             if action == "add-step":
@@ -585,6 +651,26 @@ class ManufacturingRepository:
                     **fields, "productId": target, "primaryAssignmentId": None,
                 }, body.id)
                 ordered = [*product["stepIds"], body.id]
+            elif action == "remove-step":
+                Model.model_validate(body.data)
+                source = self.read("steps", body.id, tx)
+                if source["productId"] != target or body.id not in product["stepIds"]:
+                    raise Problem(
+                        "This operation is not part of this product process.", 409, "step_not_linked",
+                    )
+                blockers = self.removal_blockers(target, body.id, tx)
+                if blockers:
+                    numbers = ", ".join(row["number"] for row in blockers[:5])
+                    if len(blockers) > 5:
+                        numbers += f" and {len(blockers) - 5} more"
+                    raise Problem(
+                        f"Cannot remove this operation: unfinished manufacturing records ({numbers}) "
+                        "still include it. Complete or cancel those records first.",
+                        409, "operation_in_progress",
+                    )
+                # Existing jobs still resolve supplier choices through their original source step.
+                put("steps", source, {"removedAt": now()}, body.id)
+                ordered = [key for key in product["stepIds"] if key != body.id]
             else:
                 ordered = Reorder.model_validate(body.data).stepIds
                 if len(set(ordered)) != len(ordered) or set(ordered) != set(product["stepIds"]):
@@ -595,6 +681,8 @@ class ManufacturingRepository:
         step = self.read("steps", target, tx)
         self.check(step, body.baseVersion)
         if action == "edit-step":
+            if step.get("removedAt"):
+                raise Problem("This operation was removed from the product.", 409, "step_removed")
             fields = Step.model_validate(body.data).model_dump()
             if fields["operationId"] != step["operationId"]:
                 raise Problem("Changing a linked operation type is not supported.")

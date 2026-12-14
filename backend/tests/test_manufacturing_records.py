@@ -7,7 +7,7 @@ import pytest
 from backend.app.domain import today
 from backend.app.manufacturing_storage import ManufacturingRepository
 from backend.tests.test_manufacturing import app as app
-from backend.tests.test_manufacturing import command, create, detail, step
+from backend.tests.test_manufacturing import command, create, detail, remove_step, step
 
 
 def record(client, identifier):
@@ -162,6 +162,124 @@ def test_creation_snapshots_independent_jobs_and_idempotent_numbers(process):
     assert original["productPartNumber"] == "GEAR-042"
     assert original["operations"][0]["name"] == "Machining"
     assert client.get(f"/api/manufacturing/records/{first['id']}/history").json()["total"] == 2
+
+
+def test_removed_operations_affect_only_new_jobs_and_deleted_masters_do_not_break_old_jobs(process):
+    client, settings, product, company, _, other_company, *_ = process
+    old, _ = job(client, product)
+    for _ in old["operations"]:
+        old = apply(client, old, "assign", supplierId=company["id"])
+        old = apply(client, old, "complete")
+    preview = client.get(f"/api/manufacturing/records/preview/{product['id']}").json()
+    original = detail(client, product)
+    first = original["steps"][0]
+    remove_step(client, product, first)
+    assert record(client, old["id"])["record"] == old
+    assert record(client, old["id"])["removedSourceStep"] is None
+    stale, _ = command(client, "/records", {
+        "productId": product["id"], "sourceToken": preview["sourceToken"], "quantity": 1,
+    })
+    assert stale.status_code == 409
+    new, _ = job(client, product)
+    assert [s["sourceStepId"] for s in new["operations"]] == original["entity"]["stepIds"][1:]
+    new = apply(client, new, "cancel", reason="No longer required")
+    for source in original["steps"][1:]:
+        remove_step(client, product, source)
+    operation = original["operations"][0]
+    deleted, _ = command(
+        client, f"/operations/{operation['id']}/delete", {}, operation["version"], operation["id"],
+    )
+    assert deleted.status_code == 200
+    old = apply(
+        client, old, "undo", stepId=old["operations"][-1]["id"], reason="Correct last completion",
+    )
+    retained = record(client, old["id"])["removedSourceStep"]
+    added, _ = command(
+        client, f"/steps/{retained['id']}/assignments",
+        {"supplierId": other_company["id"]}, retained["version"],
+    )
+    assert added.status_code == 200
+    old = apply(client, old, "reassign", supplierId=other_company["id"], reason="Workshop changed")
+    old = apply(client, old, "complete")
+    assert old["status"] == "completed"
+    assert len(old["operations"]) == 3
+    assert len(record(client, new["id"])["record"]["operations"]) == 2
+    ManufacturingRepository(settings).snapshot()
+
+
+def test_removal_waits_for_every_unfinished_record_that_contains_the_step(process):
+    client, _, product, company, *_ = process
+    ready, _ = job(client, product)
+    working, _ = job(client, product)
+    working = apply(client, working, "assign", supplierId=company["id"])
+    current = detail(client, product)
+    source = current["steps"][0]
+    endpoint = f"/products/{product['id']}/steps/{source['id']}"
+    check = client.get(f"/api/manufacturing{endpoint}/removal-check").json()
+    assert check["recordCount"] == 2
+    assert {row["status"] for row in check["records"]} == {"ready", "in_progress"}
+    blocked, _ = command(client, endpoint + "/remove", {}, current["entity"]["version"], source["id"])
+    assert blocked.status_code == 409
+    assert blocked.json()["error"]["code"] == "operation_in_progress"
+    assert all(row["number"] in blocked.text for row in (ready, working))
+    assert detail(client, product) == current
+    added = step(client, product, {"id": source["operationId"]})
+    remove_step(client, product, added)
+    ready = apply(client, ready, "cancel", reason="Not required")
+    working = apply(client, working, "complete")
+    assert client.get(f"/api/manufacturing{endpoint}/removal-check").json()["recordCount"] == 1
+    assert command(
+        client, endpoint + "/remove", {}, detail(client, product)["entity"]["version"], source["id"],
+    )[0].status_code == 409
+    for _ in range(2):
+        working = apply(client, working, "assign", supplierId=company["id"])
+        working = apply(client, working, "complete")
+    assert client.get(f"/api/manufacturing{endpoint}/removal-check").json()["recordCount"] == 0
+    remove_step(client, product, source)
+
+
+def test_record_creation_racing_with_removal_cannot_bypass_the_unfinished_record_guard(process):
+    client, settings, product, *_ = process
+    current = detail(client, product)
+    source = current["steps"][0]
+    preview = client.get(f"/api/manufacturing/records/preview/{product['id']}").json()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        creating = pool.submit(
+            command, client, "/records",
+            {"productId": product["id"], "sourceToken": preview["sourceToken"], "quantity": 1},
+        )
+        removing = pool.submit(
+            command, client, f"/products/{product['id']}/steps/{source['id']}/remove",
+            {}, current["entity"]["version"], source["id"],
+        )
+        statuses = creating.result()[0].status_code, removing.result()[0].status_code
+    assert statuses in ((200, 409), (409, 200))
+    repo = ManufacturingRepository(settings)
+    assert bool(repo.removal_blockers(product["id"], source["id"])) == (statuses[0] == 200)
+    assert (source["id"] in detail(client, product)["entity"]["stepIds"]) == (statuses[0] == 200)
+    repo.snapshot()
+
+
+def test_removal_check_limits_displayed_records_without_ignoring_other_blockers(app):
+    client, _ = app
+    product = create(client, "products", name="Busy part")
+    operation = create(client, "operations", name="Cut")
+    source = step(client, product, operation)
+    records = [job(client, product)[0] for _ in range(11)]
+    endpoint = f"/products/{product['id']}/steps/{source['id']}"
+    check = client.get(f"/api/manufacturing{endpoint}/removal-check").json()
+    assert check["recordCount"] == 11
+    assert [row["id"] for row in check["records"]] == [row["id"] for row in records[:10]]
+    for current in records[:10]:
+        apply(client, current, "cancel", reason="No longer required")
+    check = client.get(f"/api/manufacturing{endpoint}/removal-check").json()
+    assert check["recordCount"] == 1 and check["records"][0]["id"] == records[-1]["id"]
+    blocked, _ = command(
+        client, endpoint + "/remove", {}, detail(client, product)["entity"]["version"], source["id"],
+    )
+    assert blocked.status_code == 409 and records[-1]["number"] in blocked.text
+    apply(client, records[-1], "cancel", reason="No longer required")
+    remove_step(client, product, source)
 
 
 def test_supplier_work_lists_only_actual_current_assignments_with_search_and_pagination(process):

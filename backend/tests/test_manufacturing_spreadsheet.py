@@ -21,9 +21,9 @@ from backend.app.manufacturing_spreadsheet import (
 )
 from backend.app.manufacturing_storage import ManufacturingRepository
 from backend.tests.test_manufacturing import app as app
-from backend.tests.test_manufacturing import command, create, detail
+from backend.tests.test_manufacturing import command, create, detail, remove_step, step
 from backend.tests.test_manufacturing_backups import backup, headers, inspect, restore
-from backend.tests.test_manufacturing_records import job
+from backend.tests.test_manufacturing_records import apply, job
 from backend.tests.test_manufacturing_records import process as process
 
 
@@ -147,6 +147,31 @@ def test_workbook_preserves_every_directory_relationship_and_literal_value(proce
     assert client.get("/api/accounts").json()["items"] == sales
     assert ManufacturingBackupManager(repo, settings).rows() == []
     assert client.get(PATH).json()["spreadsheet"] == result
+
+
+def test_directory_export_omits_retired_steps_and_links_after_master_deletion(process):
+    client, settings, product, *_ = process
+    current, _ = job(client, product)
+    apply(client, current, "cancel", reason="No longer required")
+    original = detail(client, product)
+    for source in original["steps"]:
+        remove_step(client, product, source)
+    operation = original["operations"][0]
+    assert command(
+        client, f"/operations/{operation['id']}/delete", {}, operation["version"], operation["id"],
+    )[0].status_code == 200
+    replacement = create(client, "operations", name="New process")
+    source = step(client, product, replacement)
+    result = export(client)
+    book, _ = download(client)
+    assert result["counts"]["steps"] == 1
+    assert result["counts"]["assignments"] == 0
+    assert [row["Step key"] for row in rows(book, "Product operations")] == [source["id"]]
+    assert rows(book, "Product operations")[0]["Step"] == 1
+    assert rows(book, "Supplier links") == []
+    assert [row["Operation key"] for row in rows(book, "Operations")] == [replacement["id"]]
+    snapshot, _ = ManufacturingRepository(settings).snapshot()
+    assert len(snapshot["steps"]) == 4 and len(snapshot["assignments"]) == 6
 
 
 def test_updates_same_workbook_without_stale_rows_or_growing_metadata(process):
