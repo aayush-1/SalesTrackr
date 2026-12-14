@@ -418,9 +418,15 @@ class ManufacturingRecords:
             before = self.repo.workspace.get().to_dict()
             record = self.repo.read("manufacturingRecords", record_id)
             choices, error = [], ""
+            removed_source = None
             if record["active"]:
                 try:
                     choices = self.eligible(record)
+                    source = self.repo.read(
+                        "steps", record["operations"][record["currentIndex"]]["sourceStepId"],
+                    )
+                    if source.get("removedAt"):
+                        removed_source = source
                 except Problem as problem:
                     error = problem.message
             if before == self.repo.workspace.get().to_dict():
@@ -428,6 +434,7 @@ class ManufacturingRecords:
                     "record": record,
                     "eligibleSuppliers": choices,
                     "eligibilityError": error,
+                    "removedSourceStep": removed_source,
                     "today": today().isoformat(),
                     **self.repo.meta(),
                 }

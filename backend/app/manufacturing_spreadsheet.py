@@ -27,7 +27,18 @@ MAX_BYTES = 32 * 1024 * 1024
 MAX_CELLS = 200_000
 
 
+def active_directories(data):
+    removed = {key for key, row in data["steps"].items() if row.get("removedAt")}
+    return {
+        **data, "steps": {key: row for key, row in data["steps"].items() if key not in removed},
+        "assignments": {
+            key: row for key, row in data["assignments"].items() if row["stepId"] not in removed
+        },
+    }
+
+
 def workbook(data, identity, model_names=None):
+    data = active_directories(data)
     model_names = model_names or {}
     if any(model_id not in model_names for product in data["products"].values()
            for model_id in product.get("modelIds", [])):
@@ -670,6 +681,7 @@ class SpreadsheetExport:
                     if size > MAX_BYTES:
                         raise Problem("The directory snapshot exceeds 32 MiB.", 413, "spreadsheet_size")
                     data[kind][row.id] = value
+            data = active_directories(data)
             data["productFolders"] = self.repo.product_folders(data["products"])
             control = self.repo.workspace.get().to_dict()
             self._guard(control, owner)

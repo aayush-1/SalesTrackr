@@ -198,6 +198,15 @@ parts for the selected account and machine, including delivery status and last-s
 
 ProductTrackr's **Master Product's List** tab lists product names, part numbers, and notes for the selected
 model, including Common products, with **Create PDF** for the complete selected model's list.
+On a product, **Remove operation from product** changes the route for new manufacturing records only.
+Removal is blocked while any unfinished record includes that step, even if its current work is on a
+different operation. The alert links to the blocking records; complete or cancel them first.
+Existing records keep their copied route and retained supplier choices; missing supplier choices can
+still be added from those records. Removed steps and their supplier links stay in recovery backups,
+but not in the current product process, reverse directory links, or directory spreadsheet.
+**Delete operation** is available in the Operations directory only after it is removed from every
+product. Existing manufacturing records and their history remain usable after deletion. Both actions
+require confirmation. Removing the last step is allowed, but a new record requires at least one step.
 **Order in hand shortage** is available in both workspaces (above Low stock
 in ProductTrackr); its sales breakdown links show company names.
 

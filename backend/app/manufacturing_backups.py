@@ -134,7 +134,12 @@ def checked_record(record, collections):
         validate_value(Name, step["name"])
         for field in ("instructions", "assignmentNote", "completionNote"):
             validate_value(Text, step[field])
-        if step["id"] in ids or step["operationId"] not in collections["operations"]:
+        source = collections["steps"].get(step["sourceStepId"], {})
+        retained = (
+            source.get("removedAt") and source["operationId"] == step["operationId"]
+            and source["productId"] == record["productId"]
+        )
+        if step["id"] in ids or step["operationId"] not in collections["operations"] and not retained:
             raise ValueError("Invalid copied operation.")
         ids.add(step["id"])
         expected = "completed" if index < completed else status if index == completed else "pending"
@@ -254,7 +259,10 @@ def checked_data(data, *, directories_only=False):
             ):
                 raise ValueError("Invalid Product process.")
             for key in product["stepIds"]:
-                if data["steps"][key]["productId"] != product["id"]:
+                if (
+                    data["steps"][key]["productId"] != product["id"]
+                    or data["steps"][key].get("removedAt")
+                ):
                     raise ValueError("Invalid Product operation ownership.")
         for contact in data["contacts"].values():
             if data["suppliers"][contact["supplierId"]]["type"] != "company":
@@ -277,9 +285,12 @@ def checked_data(data, *, directories_only=False):
             group[supplier["id"]] = row["id"]
         for row in data["steps"].values():
             Step.model_validate({key: row[key] for key in Step.model_fields})
+            linked = row["id"] in data["products"][row["productId"]]["stepIds"]
+            removed = row.get("removedAt")
+            if removed:
+                timestamp(removed)
             if (
-                row["id"] not in data["products"][row["productId"]]["stepIds"]
-                or row["operationId"] not in data["operations"]
+                (linked if removed else not linked or row["operationId"] not in data["operations"])
                 or row["primaryAssignmentId"] not in (set(links.get(row["id"], {}).values()) or {None})
             ):
                 raise ValueError("Invalid operation or primary supplier.")

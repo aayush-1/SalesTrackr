@@ -5,13 +5,14 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Back, Empty, Field, Loading, markFormSaved, Modal, PageHeader, SaveButton, TrackedForm } from '../components';
 import { useManufacturing, useManufacturingDirectory, useManufacturingResource, useManufacturingSave } from '../manufacturing-api';
 import type {
-  Directory, ManufacturingDetail, ManufacturingPage, Master, Supplier, SupplierAssignment, Product, ProductOperation,
+  Directory, ManufacturingDetail, ManufacturingPage, Master, Operation, Supplier, SupplierAssignment, Product, ProductOperation,
 } from '../manufacturing-types';
 import { ConnectedManufacturingRecords } from './manufacturing-records';
 import { ProductFiles } from './product-files';
 import { useDirectory } from './sales-parts';
 import type { MachineModel, Revision } from '../types';
 import { StockEditor, StockHistory } from './inventory';
+import { AssignmentEditor } from './manufacturing-assignment';
 
 export const directories = {
   products: { title: 'Products', singular: 'product', description: 'The components you build, and how they come together.', Icon: Layers },
@@ -173,6 +174,7 @@ export function BuildDetail({ kind }: { kind: Directory }) {
   const [editing, setEditing] = useState(false);
   const [editingStock, setEditingStock] = useState(false);
   const [addingContact, setAddingContact] = useState(false);
+  const [deletingOperation, setDeletingOperation] = useState(false);
   const { refresh } = useManufacturing();
   if (resource.loading) return <Loading />;
   if (!resource.data) return <><Back to={`/manufacturing/${kind}`}>{directories[kind].title}</Back><Alert>{resource.error}</Alert><button className="button" onClick={refresh}>Try loading again</button></>;
@@ -183,7 +185,10 @@ export function BuildDetail({ kind }: { kind: Directory }) {
       description={kind === 'products' ? value(entity, 'partNumber') || 'Product manufacturing plan' : kind === 'suppliers' ? `${value(entity, 'type') === 'company' ? 'Company' : 'Independent individual'} · ${value(entity, 'relationship') === 'internal' ? 'In-house' : 'External supplier'}` : kind === 'contacts' ? value(entity, 'designation') || 'Company contact' : 'Reusable manufacturing operation'}
       action={<div className="bt-record-actions">{kind === 'products' && <Link className="button primary" to={`/manufacturing/records/new?productId=${entity.id}`}><Plus size={15} />New manufacturing record</Link>}
         {kind === 'products' && <button className="button" onClick={() => setEditingStock(true)}>Edit stock</button>}
-        <button className="button" onClick={() => setEditing(true)}><Edit3 size={15} />Edit {directories[kind].singular}</button></div>} />
+        <button className="button" onClick={() => setEditing(true)}><Edit3 size={15} />Edit {directories[kind].singular}</button>
+        {kind === 'operations' && <button className="button danger" disabled={!!data.steps.length}
+          title={data.steps.length ? 'Remove this operation from every product before deleting it.' : undefined}
+          onClick={() => setDeletingOperation(true)}><Trash2 size={15} />Delete operation</button>}</div>} />
     {models.error && <Alert>{models.error}</Alert>}
     <section className="panel details-panel bt-master-details"><dl className="unit-settings-summary">
       {fields[kind].filter(([key]) => !['name', 'type', 'relationship'].includes(key)).map(([key, label]) => <div key={key}><dt>{label}</dt>
@@ -193,6 +198,7 @@ export function BuildDetail({ kind }: { kind: Directory }) {
     </dl></section>
     {kind === 'products' ? <><ProductFiles key={entity.id} productId={entity.id} /><ProductSteps data={data} /><ConnectedManufacturingRecords productId={entity.id} /><StockHistory productId={entity.id} /></>
       : kind === 'operations' ? <section className="panel bt-directory"><div className="bt-panel-heading"><h2>Products using this operation</h2><span>{data.steps.length} steps</span></div>
+        {!!data.steps.length && <p className="muted">Remove this operation from every product before deleting it. Existing manufacturing records keep their copied operations.</p>}
         {!data.steps.length ? <Empty title="Not used yet" text="Add this operation to a product to connect its own suppliers and contacts." />
           : <div className="table-scroll"><table><thead><tr><th>Product</th><th>Step</th><th>Product-specific instructions</th></tr></thead><tbody>{data.steps.map(s => {
             const product = data.products.find(p => p.id === s.productId)!;
@@ -212,6 +218,7 @@ export function BuildDetail({ kind }: { kind: Directory }) {
     {editing && <MasterEditor kind={kind} entity={entity} onClose={() => setEditing(false)} />}
     {editingStock && <StockEditor key={entity.version} product={entity as Product} close={() => setEditingStock(false)} />}
     {addingContact && <MasterEditor kind="contacts" supplierId={entity.id} onClose={() => setAddingContact(false)} />}
+    {deletingOperation && <OperationRemoval operation={entity as Operation} onClose={() => setDeletingOperation(false)} />}
   </>;
 }
 
@@ -249,31 +256,40 @@ function StepEditor({ product, step, onClose }: { product: Product; step?: Produ
   </Modal>;
 }
 
-function AssignmentEditor({ step, assignment, onClose }: { step: ProductOperation; assignment?: SupplierAssignment; onClose: () => void }) {
-  const suppliers = useManufacturingDirectory('suppliers');
-  const [supplierId, setSupplier] = useState(assignment?.supplierId || '');
-  const [contactId, setContact] = useState(assignment?.contactId || '');
-  const [notes, setNotes] = useState(assignment?.notes || '');
-  const supplier = suppliers.items.find(p => p.id === supplierId) as Supplier | undefined;
-  const contacts = useManufacturingDirectory(supplier?.type === 'company' ? 'contacts' : null, `&supplierId=${supplierId}`);
-  const save = useManufacturingSave();
+function OperationRemoval({ operation, product, step, onClose }: {
+  operation: Operation; product?: Product; step?: ProductOperation; onClose: () => void;
+}) {
+  const navigate = useNavigate();
+  const { refresh } = useManufacturing();
+  const save = useManufacturingSave({ refreshOnSave: false });
+  const title = product ? 'Remove operation from product' : 'Delete operation';
+  const check = useManufacturingResource<{ recordCount: number; records: { id: string; number: string; status: string }[] }>(
+    product && step ? `/products/${product.id}/steps/${step.id}/removal-check` : null,
+  );
+  const blocked = !!product && (check.loading || !!check.error || !check.data || check.data.recordCount > 0);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const form = event.currentTarget; form.dataset.dirty = 'true';
-    const result = await save.save(`/steps/${step.id}/assignments${assignment ? `/${assignment.id}` : ''}`, { supplierId, contactId: contactId || null, notes }, step.version, assignment?.id, assignment ? 'PUT' : 'POST');
-    if (result) { markFormSaved(form); onClose(); }
+    const result = await save.save(
+      product ? `/products/${product.id}/steps/${step!.id}/remove` : `/operations/${operation.id}/delete`,
+      {}, product?.version ?? operation.version, step?.id ?? operation.id,
+    );
+    if (result) {
+      markFormSaved(form); onClose();
+      if (!product) navigate('/manufacturing/operations');
+      refresh();
+    }
   };
-  return <Modal title={assignment ? 'Edit supplier assignment' : 'Assign manufacturing supplier'} onClose={() => { if (!save.busy && !save.unconfirmed) onClose(); }}>
-    <TrackedForm onSubmit={submit}>{(save.error || suppliers.error || contacts.error) && <Alert>{save.error || suppliers.error || contacts.error}</Alert>}
-      <div className="form-grid"><Field label="Manufacturing supplier" wide><select required disabled={!!assignment || suppliers.loading || save.busy || save.unconfirmed} value={supplierId} onChange={e => { setSupplier(e.target.value); setContact(''); }}>
-        <option value="">Select an actual supplier</option>{suppliers.items.map(p => <option key={p.id} value={p.id}>{p.name}{(p as Supplier).type === 'individual' ? ' (individual)' : (p as Supplier).relationship === 'internal' ? ' (in-house)' : ''}</option>)}
-      </select></Field>
-      {supplier?.type === 'company' && <Field label="Company contact (optional)" wide><select value={contactId} disabled={contacts.loading || save.busy || save.unconfirmed} onChange={e => setContact(e.target.value)}>
-        <option value="">No contact selected</option>{contacts.items.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-      </select></Field>}
-      {supplier?.type === 'individual' && <p className="muted">Independent individual · {[supplier.email, supplier.phone].filter(Boolean).join(' · ') || 'Contact details can be added in Suppliers.'}</p>}
-      <Field label="Assignment notes" wide><textarea rows={3} maxLength={10000} value={notes} disabled={save.busy || save.unconfirmed} onChange={e => setNotes(e.target.value)} /></Field></div>
-      <p className="muted">This is an actual assignment, not a possible supplier. The first assigned supplier becomes primary automatically.</p>
-      <div className="form-actions"><SaveButton busy={save.busy} disabled={!supplierId || suppliers.loading || contacts.loading || !!suppliers.error || !!contacts.error}>{save.unconfirmed ? 'Retry same save' : assignment ? 'Save changes' : 'Assign supplier'}</SaveButton></div>
+  return <Modal title={title} onClose={() => { if (!save.busy && !save.unconfirmed) onClose(); }}>
+    <TrackedForm onSubmit={submit}>{save.error && <Alert>{save.error}</Alert>}
+      <p>{product ? <>Remove <strong>{operation.name}</strong> from <strong>{product.name}</strong>?</> : <>Permanently delete <strong>{operation.name}</strong> from the Operations directory?</>}</p>
+      <p>{product ? 'New manufacturing records will use the remaining operations. Existing records keep their copied route and supplier choices. The reusable operation stays in the Operations directory and on other products.' : 'Only operations not connected to any product can be deleted. Existing manufacturing records and their history are preserved.'}</p>
+      {product && <>{check.loading ? <Loading /> : check.error ? <Alert>{check.error}</Alert> : !!check.data?.recordCount &&
+        <Alert>This operation cannot be removed while {check.data.recordCount === 1 ? 'this manufacturing record is unfinished' : `${check.data.recordCount} manufacturing records are unfinished`}. Complete or cancel {check.data.recordCount === 1 ? 'it' : 'them'} first.
+          {' '}{check.data.records.map((record, index) => <span key={record.id}>{index > 0 && ', '}<Link to={`/manufacturing/records/${record.id}`}>{record.number}</Link> ({record.status === 'ready' ? 'Awaiting assignment' : 'In progress'})</span>)}
+          {check.data.recordCount > check.data.records.length && ` and ${check.data.recordCount - check.data.records.length} more.`}</Alert>}</>}
+      {product?.stepIds.length === 1 && <Alert tone="warning">This product will have no operations. Add an operation before creating another manufacturing record.</Alert>}
+      <div className="form-actions"><button type="button" className="button" disabled={save.busy || save.unconfirmed} onClick={onClose}>Cancel</button>
+        <button type="submit" className="button danger" disabled={save.busy || (!save.unconfirmed && blocked)}>{save.busy ? 'Saving...' : save.unconfirmed ? 'Retry same removal' : title}</button></div>
     </TrackedForm>
   </Modal>;
 }
@@ -302,7 +318,7 @@ function RemoveAssignment({ step, assignment, assignments, suppliers, onClose }:
 
 function ProductSteps({ data }: { data: ManufacturingDetail }) {
   const product = data.entity as Product;
-  const [editor, setEditor] = useState<{ type: 'step' | 'assign' | 'remove'; step?: ProductOperation; assignment?: SupplierAssignment } | null>(null);
+  const [editor, setEditor] = useState<{ type: 'step' | 'assign' | 'remove' | 'remove-step'; step?: ProductOperation; assignment?: SupplierAssignment } | null>(null);
   const action = useManufacturingSave();
   const disabled = action.busy || action.unconfirmed;
   const reorder = (index: number, direction: number) => {
@@ -323,6 +339,7 @@ function ProductSteps({ data }: { data: ManufacturingDetail }) {
             <button className="icon-button" disabled={disabled || !index} aria-label={`Move ${operation.name} up`} onClick={() => reorder(index, -1)}><ArrowUp size={16} /></button>
             <button className="icon-button" disabled={disabled || index === data.steps.length - 1} aria-label={`Move ${operation.name} down`} onClick={() => reorder(index, 1)}><ArrowDown size={16} /></button>
             <button className="icon-button" disabled={disabled} aria-label={`Edit ${operation.name} instructions`} onClick={() => setEditor({ type: 'step', step })}><Edit3 size={16} /></button>
+            <button className="icon-button" disabled={disabled} aria-label={`Remove ${operation.name} from product`} onClick={() => setEditor({ type: 'remove-step', step })}><Trash2 size={16} /></button>
           </div></div>
           {!assignments.length ? <div className="bt-unassigned">No supplier linked. Add the companies or people eligible to perform this operation.</div>
             : <div className="table-scroll"><table><thead><tr><th>Linked supplier</th><th>Company contact</th><th>Process link</th><th>Actions</th></tr></thead><tbody>{assignments.map(assignment => {
@@ -343,5 +360,6 @@ function ProductSteps({ data }: { data: ManufacturingDetail }) {
     {editor?.type === 'step' && <StepEditor product={product} step={editor.step} onClose={() => setEditor(null)} />}
     {editor?.type === 'assign' && <AssignmentEditor step={editor.step!} assignment={editor.assignment} onClose={() => setEditor(null)} />}
     {editor?.type === 'remove' && <RemoveAssignment step={editor.step!} assignment={editor.assignment!} assignments={data.assignments.filter(a => a.stepId === editor.step!.id)} suppliers={data.suppliers} onClose={() => setEditor(null)} />}
+    {editor?.type === 'remove-step' && <OperationRemoval product={product} step={editor.step!} operation={data.operations.find(o => o.id === editor.step!.operationId)!} onClose={() => setEditor(null)} />}
   </section>;
 }

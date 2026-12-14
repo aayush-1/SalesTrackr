@@ -61,6 +61,139 @@ def step(client, product, operation):
     return next(s for s in detail(client, product)["steps"] if s["id"] == body["id"])
 
 
+def remove_step(client, product, source):
+    current = detail(client, product)["entity"]
+    response, sent = command(
+        client, f"/products/{product['id']}/steps/{source['id']}/remove",
+        {}, current["version"], source["id"],
+    )
+    assert response.status_code == 200, response.text
+    return sent
+
+
+def test_remove_operation_only_unlinks_selected_product_step_and_is_retry_safe(app):
+    client, settings = app
+    product = create(client, "products", name="Gear")
+    other = create(client, "products", name="Bracket")
+    operation = create(client, "operations", name="Cut")
+    first, second = step(client, product, operation), step(client, product, operation)
+    step(client, other, operation)
+    supplier = create(client, "suppliers", name="Workshop")
+    assigned, _ = command(
+        client, f"/steps/{first['id']}/assignments", {"supplierId": supplier["id"]}, first["version"],
+    )
+    assert assigned.status_code == 200
+    endpoint = f"/products/{product['id']}/steps/{first['id']}/remove"
+    assert command(client, endpoint, {}, 1, first["id"])[0].status_code == 409
+    wrong = f"/products/{other['id']}/steps/{first['id']}/remove"
+    assert command(
+        client, wrong, {}, detail(client, other)["entity"]["version"], first["id"],
+    )[0].status_code == 409
+    sent = remove_step(client, product, first)
+    view = detail(client, product)
+    assert [row["id"] for row in view["steps"]] == [second["id"]]
+    assert view["assignments"] == []
+    assert command(client, endpoint, {}, body=sent)[0].status_code == 200
+    assert detail(client, product) == view
+    repo = ManufacturingRepository(settings)
+    assert repo.read("steps", first["id"])["removedAt"]
+    assert repo.query("assignments", "stepId", first["id"])
+    reverse = client.get(f"/api/manufacturing/operations/{operation['id']}").json()
+    assert len(reverse["steps"]) == 2
+    assert client.get(f"/api/manufacturing/suppliers/{supplier['id']}").json()["assignments"] == []
+    assert command(
+        client, f"/operations/{operation['id']}/delete", {}, operation["version"], operation["id"],
+    )[0].json()["error"]["code"] == "operation_in_use"
+    added = step(client, product, operation)
+    assert added["id"] not in (first["id"], second["id"])
+    assert detail(client, other)["steps"]
+    repo.snapshot()
+
+
+def test_last_step_removal_allows_master_deletion_without_resurrecting_old_creates(app):
+    client, settings = app
+    product = create(client, "products", name="Gear")
+    created, original_create = command(client, "/operations", {"name": "Cut"})
+    assert created.status_code == 200
+    operation = client.get(f"/api/manufacturing/operations/{original_create['id']}").json()["entity"]
+    source = step(client, product, operation)
+    remove_step(client, product, source)
+    assert detail(client, product)["steps"] == []
+    assert client.get(f"/api/manufacturing/records/preview/{product['id']}").status_code == 422
+    endpoint = f"/operations/{operation['id']}/delete"
+    edited, _ = command(
+        client, f"/operations/{operation['id']}", {"name": "Cut revised"},
+        operation["version"], operation["id"], "PUT",
+    )
+    assert edited.status_code == 200
+    assert command(client, endpoint, {}, operation["version"], operation["id"])[0].status_code == 409
+    deleted, sent = command(client, endpoint, {}, operation["version"] + 1, operation["id"])
+    assert deleted.status_code == 200
+    assert command(client, endpoint, {}, body=sent)[0].json() == deleted.json()
+    assert client.get(f"/api/manufacturing/operations/{operation['id']}").status_code == 404
+    assert command(
+        client, "/operations", {"name": "Revived"}, entity_id=operation["id"],
+    )[0].status_code == 410
+    assert command(client, "/operations", {}, body=original_create)[0].status_code == 410
+    assert command(
+        client, f"/products/{product['id']}/steps", {"operationId": operation["id"]},
+        detail(client, product)["entity"]["version"],
+    )[0].status_code == 404
+    create(client, "operations", name="Cut revised")
+    assert client.get("/api/manufacturing/operations").json()["total"] == 1
+    ManufacturingRepository(settings).snapshot()
+
+
+@pytest.mark.parametrize("invalid", ["workspace", "generation", "identifier", "payload"])
+def test_destructive_operation_commands_reject_invalid_context_without_changing_data(app, invalid):
+    client, settings = app
+    product = create(client, "products", name="Gear")
+    operation = create(client, "operations", name="Cut")
+    source = step(client, product, operation)
+    unused = create(client, "operations", name="Unused operation")
+    meta = client.get("/api/manufacturing/meta").json()
+    headers = {
+        "X-SalesTrackr-Request": "1", "X-ProductTrackr-Workspace": meta["workspaceId"],
+        "X-ProductTrackr-Generation": meta["generation"],
+    }
+    if invalid in ("workspace", "generation"):
+        headers[f"X-ProductTrackr-{invalid.title()}"] = "wrong"
+    before = ManufacturingRepository(settings).snapshot()[0]
+    for path, version, identifier in [
+        (f"/products/{product['id']}/steps/{source['id']}/remove",
+         detail(client, product)["entity"]["version"], source["id"]),
+        (f"/operations/{unused['id']}/delete", unused["version"], unused["id"]),
+    ]:
+        response, _ = command(
+            client, path, {"unexpected": True} if invalid == "payload" else {}, version,
+            uuid4().hex if invalid == "identifier" else identifier, headers=headers,
+        )
+        assert response.status_code == (409 if invalid in ("workspace", "generation") else 422)
+        if invalid in ("workspace", "generation"):
+            assert response.json()["error"]["code"] == "workspace_changed"
+    assert ManufacturingRepository(settings).snapshot()[0] == before
+
+
+def test_attaching_and_deleting_an_unused_operation_cannot_leave_a_dangling_product_step(app):
+    client, settings = app
+    product = create(client, "products", name="Gear")
+    operation = create(client, "operations", name="Cut")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        adding = pool.submit(
+            command, client, f"/products/{product['id']}/steps",
+            {"operationId": operation["id"]}, product["version"],
+        )
+        deleting = pool.submit(
+            command, client, f"/operations/{operation['id']}/delete",
+            {}, operation["version"], operation["id"],
+        )
+        statuses = adding.result()[0].status_code, deleting.result()[0].status_code
+    assert statuses in ((200, 409), (404, 200))
+    view = detail(client, product)
+    assert bool(view["steps"]) == (statuses[0] == 200)
+    ManufacturingRepository(settings).snapshot()
+
+
 def test_directories_retry_versions_and_restart(app):
     client, settings = app
     response, body = command(client, "/products", {

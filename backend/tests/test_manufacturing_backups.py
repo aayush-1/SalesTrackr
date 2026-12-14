@@ -26,7 +26,7 @@ from backend.app.manufacturing_storage import ManufacturingRepository
 from backend.app.storage import digest
 from backend.tests.test_firestore import mock_drive_store
 from backend.tests.test_manufacturing import app as app
-from backend.tests.test_manufacturing import command, create
+from backend.tests.test_manufacturing import command, create, detail, remove_step
 from backend.tests.test_manufacturing_records import apply, job
 from backend.tests.test_manufacturing_records import process as process
 
@@ -204,6 +204,66 @@ def test_archive_includes_unlinked_masters_all_links_jobs_history_counters_and_r
     assert status["mode"] == "demo" and status["retention"] == 10
     assert len(status["backups"]) == 1
     assert status["includesManufacturing"]
+
+
+def test_backup_restore_preserves_removed_steps_and_jobs_after_deleting_the_master_operation(process):
+    client, settings, product, company, *_ = process
+    current, _ = job(client, product)
+    for _ in current["operations"]:
+        current = apply(client, current, "assign", supplierId=company["id"])
+        current = apply(client, current, "complete")
+    original = detail(client, product)
+    for source in original["steps"]:
+        remove_step(client, product, source)
+    operation = original["operations"][0]
+    assert command(
+        client, f"/operations/{operation['id']}/delete", {}, operation["version"], operation["id"],
+    )[0].status_code == 200
+    expected, _ = ManufacturingRepository(settings).snapshot()
+    row = backup(client)
+    content = client.get(f"/api/backups/{row['id']}/download").content
+    assert product_slice(content)[0] == expected
+    restore(client, row, inspect(client, row))
+    assert ManufacturingRepository(settings).snapshot()[0] == expected
+    assert detail(client, product)["steps"] == []
+    assert client.get(f"/api/manufacturing/operations/{operation['id']}").status_code == 404
+    assert command(
+        client, "/operations", {"name": "Recreated after restore"}, entity_id=operation["id"],
+    )[0].status_code == 410
+    current = apply(
+        client, current, "undo", stepId=current["operations"][-1]["id"], reason="Correct completion",
+    )
+    current = apply(client, current, "complete")
+    assert current["status"] == "completed"
+    ManufacturingRepository(settings).snapshot()
+
+
+@pytest.mark.parametrize("damage", ["relinked", "missing-source", "missing-operation", "invalid-removal"])
+def test_removed_operation_backup_validation_still_rejects_broken_references(process, damage):
+    client, settings, product, *_ = process
+    current, _ = job(client, product)
+    apply(client, current, "cancel", reason="No longer required")
+    original = detail(client, product)
+    for source in original["steps"]:
+        remove_step(client, product, source)
+    data, _ = ManufacturingRepository(settings).snapshot()
+    source = data["steps"][original["steps"][0]["id"]]
+    if damage == "relinked":
+        data["products"][product["id"]]["stepIds"].append(source["id"])
+    elif damage == "missing-source":
+        data["operations"].clear()
+        data["steps"].pop(source["id"])
+        data["assignments"] = {
+            key: row for key, row in data["assignments"].items() if row["stepId"] != source["id"]
+        }
+    elif damage == "missing-operation":
+        data["operations"].clear()
+        source.pop("removedAt")
+        data["products"][product["id"]]["stepIds"].append(source["id"])
+    else:
+        source["removedAt"] = "not-a-timestamp"
+    with pytest.raises(Problem, match="consistent ProductTrackr snapshot"):
+        checked_data(data)
 
 
 @pytest.mark.parametrize("version", [1, 2])

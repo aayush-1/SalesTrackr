@@ -37,6 +37,49 @@ async function snapshot(request: APIRequestContext, url: string) {
   return await (await request.get(`/api/manufacturing/products/${id}`)).json() as ManufacturingDetail;
 }
 
+test('a lost operation deletion response retries safely after the operation is already gone', async ({ page, request }) => {
+  const url = await create(page, 'operations', 'Retry-safe unused operation');
+  const id = new URL(url).pathname.split('/').at(-1);
+  let dropped = false;
+  await page.route(`**/api/manufacturing/operations/${id}/delete`, async route => {
+    if (!dropped) {
+      dropped = true; const committed = await route.fetch(); expect(committed.ok()).toBe(true); await route.abort();
+    } else await route.continue();
+  });
+  await page.getByRole('button', { name: 'Delete operation', exact: true }).click();
+  const modal = page.getByRole('dialog', { name: 'Delete operation', exact: true });
+  await modal.getByRole('button', { name: 'Delete operation', exact: true }).click();
+  await expect(modal.getByRole('alert')).toContainText('retry the same change');
+  expect((await request.get(`/api/manufacturing/operations/${id}`)).status()).toBe(404);
+  await expect(modal.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled();
+  await modal.getByRole('button', { name: 'Retry same removal', exact: true }).click();
+  await expect(page).toHaveURL(/\/manufacturing\/operations$/);
+  await expect(page.getByRole('heading', { name: 'Operations', exact: true })).toBeVisible();
+  expect((await (await request.get('/api/manufacturing/operations?search=retry-safe%20unused')).json()).total).toBe(0);
+});
+
+test('an unavailable removal check fails closed and can be retried by reopening the dialog', async ({ page }) => {
+  await create(page, 'operations', 'Checked removal operation');
+  await create(page, 'products', 'Checked removal product');
+  await addStep(page, 'Checked removal operation');
+  let unavailable = true;
+  await page.route('**/api/manufacturing/products/*/steps/*/removal-check', async route => {
+    if (unavailable) return route.fulfill({ status: 503, json: { error: { message: 'Cannot check active records right now.' } } });
+    await route.continue();
+  });
+  const remove = page.getByRole('button', { name: 'Remove Checked removal operation from product', exact: true });
+  await remove.click();
+  const modal = page.getByRole('dialog', { name: 'Remove operation from product', exact: true });
+  await expect(modal.getByRole('alert')).toHaveText('Cannot check active records right now.');
+  await expect(modal.getByRole('button', { name: 'Remove operation from product', exact: true })).toBeDisabled();
+  await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
+  unavailable = false;
+  await remove.click();
+  await expect(modal.getByRole('button', { name: 'Remove operation from product', exact: true })).toBeEnabled();
+  await modal.getByRole('button', { name: 'Remove operation from product', exact: true }).click();
+  await expect(page.locator('.bt-step')).toHaveCount(0);
+});
+
 test('old supplier bookmarks open the canonical supplier pages', async ({ page }) => {
   const supplier = await create(page, 'suppliers', 'Bookmarked supplier');
   const id = new URL(supplier).pathname.split('/').at(-1);

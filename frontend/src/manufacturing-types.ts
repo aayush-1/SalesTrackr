@@ -20,6 +20,7 @@ export interface CompanyContact extends ManufacturingEntity {
 export interface ProductOperation {
   id: string; version: number; productId: string; operationId: string; instructions: string;
   primaryAssignmentId: string | null;
+  removedAt?: string;
 }
 export interface SupplierAssignment {
   id: string; version: number; productId: string; stepId: string; supplierId: string;
@@ -65,6 +66,7 @@ export interface EligibleManufacturingSupplier {
 export interface ManufacturingRecordDetail extends ManufacturingMeta {
   record: ManufacturingRecord; eligibleSuppliers: EligibleManufacturingSupplier[];
   eligibilityError: string; today: string;
+  removedSourceStep?: ProductOperation | null;
 }
 export interface ManufacturingRecordPreview extends ManufacturingMeta {
   process: { productId: string; productName: string; productPartNumber: string; operations: CopiedOperation[] };
