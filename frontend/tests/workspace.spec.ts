@@ -421,6 +421,67 @@ test('payment can be received at Order in hand without advancing the sales stage
   await expect(page.locator('tbody .badge')).toHaveText('Dispatched');
   await page.reload();
   await expect(filter).toHaveValue('order_received');
+  await page.goto(recordUrl);
+  await page.getByRole('button', { name: 'Delivered', exact: true }).click();
+  await page.getByRole('button', { name: 'Mark stage reached' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.stages .current strong')).toHaveText('Closed');
+  await expect(page.getByRole('button', { name: 'Received', exact: true })).toBeDisabled();
+  await page.reload();
+  await expect(page.locator('.stages .current strong')).toHaveText('Closed');
+  await expect(page.getByRole('button', { name: 'Received', exact: true })).toBeDisabled();
+});
+
+test('payment received at Dispatched stays received when delivery automatically closes the sale', async ({ page }) => {
+  const notes = `Paid dispatch regression ${Date.now()}`;
+  await page.goto('/records/new');
+  const accounts = page.getByLabel('Account *', { exact: true });
+  await expect(accounts.locator('option')).not.toHaveCount(1);
+  await accounts.selectOption({ index: 1 });
+  await page.getByLabel('Product / requirement notes').fill(notes);
+  await page.getByRole('button', { name: 'Create sales record', exact: true }).click();
+  await expect(page.locator('.stages .current strong')).toHaveText('New lead');
+  for (const stage of ['Follow-up', 'Order in hand', 'Dispatched']) {
+    await page.getByRole('button', { name: stage, exact: true }).click();
+    await page.getByRole('button', { name: 'Mark stage reached' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.locator('.stages .current strong')).toHaveText(stage);
+  }
+  const recordId = page.url().split('/').pop()!;
+  const paymentNote = 'Bank transfer confirmed before delivery';
+  await page.getByLabel('Payment details').fill(paymentNote);
+  await page.getByRole('button', { name: 'Received', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Received', exact: true })).toBeDisabled();
+  await expect(page.locator('.stages .current strong')).toHaveText('Dispatched');
+  const before = (await (await page.request.get(`/api/records/${recordId}/detail`)).json()).revision;
+  await page.getByRole('button', { name: 'Delivered', exact: true }).click();
+  await page.getByRole('button', { name: 'Mark stage reached' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.stages .current strong')).toHaveText('Closed');
+  await expect(page.getByRole('button', { name: 'Received', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Feedback received', exact: true })).toBeEnabled();
+  await expect(page.getByLabel('Payment details')).toHaveValue(paymentNote);
+  await page.reload();
+  await expect(page.locator('.stages .current strong')).toHaveText('Closed');
+  await expect(page.getByRole('button', { name: 'Received', exact: true })).toBeDisabled();
+  const after = (await (await page.request.get(`/api/records/${recordId}/detail`)).json()).revision;
+  expect(after.data.paymentReceived).toBe(true);
+  expect(after.data.paymentReceivedOn).toBe(before.data.paymentReceivedOn);
+  expect(after.data.paymentNote).toBe(paymentNote);
+  const history = await (await page.request.get(`/api/entities/record/${recordId}/history`)).json();
+  expect(history.items.filter((item: { action: string }) => item.action === 'payment')).toHaveLength(1);
+  await page.getByRole('button', { name: 'Correct a stage or date' }).click();
+  await page.getByLabel('Stage to correct / return to').selectOption('delivered');
+  await page.getByLabel('Correction reason *').fill('Reopen to check delivery');
+  await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.stages .current strong')).toHaveText('Delivered');
+  await expect(page.getByRole('button', { name: 'Received', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Undo received', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: 'Closed', exact: true }).click();
+  await page.getByRole('button', { name: 'Mark stage reached' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.locator('.stages .current strong')).toHaveText('Closed');
 });
 
 test('order PDF uses the displayed filters and recovers from download errors', async ({ page }) => {

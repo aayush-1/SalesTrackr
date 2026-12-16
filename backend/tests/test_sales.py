@@ -510,15 +510,80 @@ def test_full_journey_and_independent_payment(client):
     row = advance(client, row, "dispatched")
     assert client.get("/api/records?view=orders").json()["total"] == 0
     row = advance(client, row, "delivered")
-    row = advance(client, row, "closed")
+    assert record_stage(row["data"]) == "closed"
     assert client.get("/api/records?view=dispatched").json()["total"] == 0
     assert client.get("/api/records?view=delivered").json()["total"] == 0
     assert client.get("/api/records?view=closed").json()["total"] == 1
-    assert client.get(f"/api/entities/record/{row['entityId']}/history").json()["total"] == 7
+    assert client.get(f"/api/entities/record/{row['entityId']}/history").json()["total"] == 6
     storage = client.app.state.repo.backend
     assert len(list(storage.directory.glob("*.json"))) == 2
     assert storage.get(row["entityId"])["current"] == row
-    assert len(storage.get(row["entityId"])["history"]) == 6
+    assert len(storage.get(row["entityId"])["history"]) == 5
+
+
+@pytest.mark.parametrize("paid_stage", ["order_received", "dispatched"])
+@pytest.mark.parametrize("delivery_days_ago", [1, 3])
+def test_prepaid_delivery_closes_once_and_preserves_receipt(client, paid_stage, delivery_days_ago):
+    acquired = today() - timedelta(days=4)
+    received_on = today() - timedelta(days=2)
+    delivered_on = today() - timedelta(days=delivery_days_ago)
+    response, _ = write(client, "account", {"name": "Prepaid customer"})
+    assert response.status_code == 200, response.text
+    response, _ = write(client, "record", {
+        "accountId": response.json()["revision"]["entityId"], "acquiredOn": acquired.isoformat(),
+    })
+    assert response.status_code == 200, response.text
+    row = response.json()["revision"]
+    for stage in STAGES[1:4]:
+        row = advance(client, row, stage, occurredOn=acquired.isoformat())
+        if stage == paid_stage:
+            response, _ = write(
+                client, "record",
+                {"received": True, "occurredOn": received_on.isoformat(), "note": "Bank transfer confirmed"},
+                f"/api/records/{row['entityId']}/payment", row,
+            )
+            assert response.status_code == 200, response.text
+            row = response.json()["revision"]
+            assert record_stage(row["data"]) == paid_stage
+    before_delivery = row["data"]
+    route = f"/api/records/{row['entityId']}/stage"
+    response, body = write(
+        client, "record", {"stage": "delivered", "occurredOn": delivered_on.isoformat()}, route, row,
+    )
+    assert response.status_code == 200, response.text
+    closed = response.json()["revision"]
+    assert record_stage(closed["data"]) == "closed"
+    assert closed["action"] == "stage"
+    assert closed["data"] == {
+        **before_delivery,
+        "stageDates": {
+            **before_delivery["stageDates"], "delivered": delivered_on.isoformat(),
+            "closed": today().isoformat(),
+        },
+    }
+    retry = client.post(route, json=body, headers=HEADERS)
+    assert retry.status_code == 200 and retry.json()["revision"] == closed
+    assert client.get(f"/api/records/{row['entityId']}/detail").json()["revision"] == closed
+    for view in ("dispatched", "delivered", "pending"):
+        assert client.get(f"/api/records?view={view}").json()["total"] == 0
+    for view in ("closed", "paid", "feedback-pending"):
+        assert client.get(f"/api/records?view={view}").json()["total"] == 1
+    history = client.get(f"/api/entities/record/{row['entityId']}/history").json()["items"]
+    assert len(history) == 6 and history[0] == closed
+    assert sum(item["action"] == "payment" for item in history) == 1
+
+
+@pytest.mark.parametrize("stage_index", [4, 5])
+def test_paid_delivery_correction_can_reopen_before_undoing_receipt(stage_index):
+    record = record_at(stage_index, paid=True)
+    corrected = stage_change(record, StageChange(
+        stage="delivered", occurredOn=record.stageDates["delivered"], reason="Correct delivery",
+    ))
+    assert record_stage(corrected.model_dump()) == "delivered"
+    assert corrected.paymentReceivedOn == record.paymentReceivedOn
+    unpaid = payment_change(corrected, PaymentChange(received=False))
+    assert record_stage(unpaid.model_dump()) == "delivered"
+    assert not unpaid.paymentReceived and unpaid.paymentReceivedOn is None
 
 
 def test_receipt_closes_delivered_sale_and_is_retry_safe(client):

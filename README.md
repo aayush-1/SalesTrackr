@@ -26,7 +26,7 @@ A private sales workspace: one customer account, one record per enquiry, and a d
   or closed records with feedback received, including their saved history. Accounts, contacts and
   existing backups are preserved; deletion requires selecting records and typing `DELETE`.
 
-**Received** confirms payment and automatically closes an already-delivered sale. Payment can be received before dispatch. Closing requires delivery and payment receipt; stock is checked at Dispatch. Payment notes can be saved independently. This replaces the earlier amount-based payment UI; historical amounts remain in saved versions.
+**Received** confirms payment and automatically closes an already-delivered sale. Payment can be received before dispatch; marking Delivered then automatically closes the sale without confirming payment again. Closing requires delivery and payment receipt; stock is checked at Dispatch. Payment notes can be saved independently. This replaces the earlier amount-based payment UI; historical amounts remain in saved versions.
 
 Feedback is tracked separately after closure. Undo feedback receipt before reopening a record to correct its stage; the previous feedback confirmation remains in history. Discarded records retain their feedback state and are read-only.
 
