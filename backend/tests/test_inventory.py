@@ -19,7 +19,7 @@ from backend.app.main import create_app
 from backend.app.manufacturing_backups import checked_data
 from backend.app.manufacturing_storage import ManufacturingRepository
 from backend.app.shared_backups import archive, check_part_links, read_archive
-from backend.tests.test_firestore import headers, raw
+from backend.tests.test_firestore import headers, raw, write
 from backend.tests.test_manufacturing import app as app
 from backend.tests.test_manufacturing import command, create, detail, step
 from backend.tests.test_manufacturing_records import apply, job, record, transition
@@ -156,6 +156,44 @@ def test_dispatch_competing_demand_reversal_retry_and_history_are_separate(inven
     assert repo.read("inventorySources", source_key("sale", rows[2]["entityId"]))["posted"] == {
         initial["id"]: -4,
     }
+
+
+def test_prepaid_delivery_closes_and_publishes_once_without_deducting_stock_again(inventory):
+    client, settings, initial, _ = inventory
+    row = advance(client, ordered(inventory), "dispatched")
+    row = sales(
+        client, "record", {"received": True, "note": "Bank confirmed before delivery"}, row, "/payment",
+    )
+    receipt = row["data"]["paymentReceivedOn"]
+    assert product(inventory)["stockQuantity"] == 6
+    assert client.get("/api/parts/history").json()["total"] == 0
+    manufacturing = ManufacturingRepository(settings)
+    movements = {item.id: item.to_dict() for item in manufacturing.collection("stockMovements").stream()}
+    repo = client.app.state.repo
+    route = f"/api/records/{row['entityId']}/stage"
+    response, body = write(client, repo, "record", {"stage": "delivered"}, current=row, route=route)
+    assert response.status_code == 200, response.text
+    closed = response.json()["revision"]
+    assert closed["data"]["stageDates"]["closed"] == today().isoformat()
+    assert closed["data"]["paymentReceivedOn"] == receipt
+    assert closed["data"]["paymentNote"] == "Bank confirmed before delivery"
+    assert closed["data"]["partsPublished"] is True
+    retry = client.post(route, json=body, headers=headers(repo))
+    assert retry.status_code == 200 and retry.json()["revision"] == closed
+    assert product(inventory)["stockQuantity"] == 6
+    assert {
+        item.id: item.to_dict() for item in manufacturing.collection("stockMovements").stream()
+    } == movements
+    sent = client.get("/api/parts/history").json()
+    assert sent["total"] == 1
+    assert sent["items"][0]["data"]["sourceRecordId"] == row["entityId"]
+    assert sent["items"][0]["data"]["productId"] == initial["id"]
+    assert sent["items"][0]["data"]["quantity"] == 4
+    assert sent["items"][0]["data"]["sentOn"] == closed["data"]["stageDates"]["delivered"]
+    for view in ("closed", "paid", "feedback-pending"):
+        assert client.get(f"/api/records?view={view}").json()["total"] == 1
+    for view in ("dispatched", "delivered", "pending"):
+        assert client.get(f"/api/records?view={view}").json()["total"] == 0
 
 
 @pytest.mark.parametrize("report_name", ["low-stock", "order-shortages"])

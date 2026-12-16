@@ -172,7 +172,7 @@ function PaymentPanel({ row, note, onNoteChange, done, actions }: RecordPanelPro
       {error && <Alert>{error}</Alert>}
       <div className="form-footer">
         {note !== record.paymentNote && <SaveButton busy={busy || actions.busy}>Save details</SaveButton>}
-        <button type="button" className="button primary" disabled={busy || actions.busy || !record.stageDates.order_received || (record.paymentReceived && currentStage(record) !== 'delivered')}
+        <button type="button" className="button primary" disabled={busy || actions.busy || !record.stageDates.order_received || record.paymentReceived}
           onClick={e => void persist(true, e.currentTarget.form)}><Check size={16} />{busy ? 'Saving...' : 'Received'}</button>
       </div>
       {record.paymentReceived && <p className="help-text">Received on {formatDate(record.paymentReceivedOn)}.</p>}

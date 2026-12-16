@@ -370,6 +370,8 @@ def stage_change(record: RecordData, change: StageChange) -> RecordData:
     if target <= current:
         result["stageDates"] = {s: d for s, d in result["stageDates"].items() if STAGES.index(s) <= target}
     result["stageDates"][change.stage] = change.occurredOn or today()
+    if target > current and change.stage == "delivered" and record.paymentReceived:
+        result["stageDates"]["closed"] = today()
     if change.quotationReference is not None:
         if change.stage != "follow_up":
             raise Problem("A quotation number can be set during the Follow-up transition.")
