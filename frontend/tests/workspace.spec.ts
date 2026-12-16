@@ -552,7 +552,7 @@ test('sales filters use acquisition dates and hide redundant stage columns', asy
   await expect(stageOptions).toHaveText(['All stages in this view', 'New lead', 'Follow-up', 'Order in hand', 'Dispatched', 'Delivered', 'Closed']);
 });
 
-test('sales parts show stacked names, catalog IDs and paired quantities after New leads', async ({ page, request }) => {
+test('sales parts show compact names, IDs and quantities with expandable longer lists', async ({ page, request }) => {
   const response = await (await request.get('/api/records?limit=1')).json();
   const original = response.items[0];
   const products = [
@@ -570,13 +570,18 @@ test('sales parts show stacked names, catalog IDs and paired quantities after Ne
     { id: 'missing-line', productId: 'missing-product', machineId: null, quantity: 3 },
   ] } };
   const empty = { ...row, entityId: 'empty-sale', accountName: 'No parts example', data: { ...row.data, parts: [] } };
+  const many = { ...row, entityId: 'many-sale', accountName: 'Many parts example', data: { ...row.data, parts: [
+    ...parts,
+    { id: 'washer-extra', productId: 'washer-product', machineId: null, quantity: 9 },
+    { id: 'gear-extra', productId: 'gear-product', machineId: null, quantity: 10 },
+  ] } };
   let catalogRequests = 0, failCatalog = false;
   await page.route('**/api/me', async route => {
     const identity = await route.fetch();
     await route.fulfill({ response: identity, json: { ...await identity.json(), manufacturingEnabled: true } });
   });
   await page.route('**/api/records?**', route =>
-    route.fulfill({ json: { ...response, items: [row, legacy, empty], total: 3 } }));
+    route.fulfill({ json: { ...response, items: [row, legacy, empty, many], total: 4 } }));
   await page.route(`**/api/records/${original.entityId}/detail`, async route => {
     const detail = await route.fetch();
     await route.fulfill({ response: detail, json: { ...await detail.json(), revision: row } });
@@ -603,20 +608,36 @@ test('sales parts show stacked names, catalog IDs and paired quantities after Ne
     for (const [name, id, quantity] of [['Drive gear', 'GEAR-002', '2'], ['Seal kit', 'SEAL-014', '5']]) {
       const item = partsList.getByRole('listitem').filter({ hasText: name });
       await expect(item.getByText(name, { exact: true })).toBeVisible();
-      await expect(item.getByText(`Part ID: ${id}`, { exact: true })).toBeVisible();
+      await expect(item.getByLabel(`Part ID: ${id}`, { exact: true })).toBeVisible();
       await expect(item.getByLabel(`Quantity: ${quantity}`, { exact: true })).toBeVisible();
     }
     const legacyList = page.getByRole('list', { name: 'Parts', exact: true }).nth(1);
     await expect(legacyList.getByRole('listitem')).toHaveCount(2);
-    await expect(legacyList.getByRole('listitem').first()).toContainText('Part ID: washer-product');
+    await expect(legacyList.getByRole('listitem').first().getByLabel('Part ID: washer-product', { exact: true })).toBeVisible();
     await expect(legacyList.getByRole('listitem').first().getByLabel('Quantity: Not recorded', { exact: true })).toBeVisible();
     await expect(legacyList.getByRole('listitem').nth(1)).toContainText('Unavailable part');
-    await expect(legacyList.getByRole('listitem').nth(1)).toContainText('Part ID: missing-product');
+    await expect(legacyList.getByRole('listitem').nth(1).getByLabel('Part ID: missing-product', { exact: true })).toBeVisible();
     await expect(legacyList.getByRole('listitem').nth(1).getByLabel('Quantity: 3', { exact: true })).toBeVisible();
     await expect(page.locator('tbody tr').nth(2)).toContainText('No catalog parts added.');
     await expect(page.getByRole('columnheader', { name: 'Current sales stage', exact: true }))
       .toHaveCount(['pending', 'paid'].includes(view) ? 1 : 0);
   }
+  const manyRow = page.getByRole('row').filter({ hasText: 'Many parts example' });
+  const more = manyRow.getByRole('button', { name: 'Show 2 more parts', exact: true });
+  await expect(manyRow.getByRole('listitem')).toHaveCount(2);
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
+  expect((await manyRow.boundingBox())!.height).toBeLessThan(100);
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(manyRow.getByRole('listitem')).toHaveCount(4);
+  await expect(manyRow.getByRole('listitem').nth(2).getByLabel('Quantity: 9', { exact: true })).toBeVisible();
+  await expect(manyRow.getByRole('listitem').nth(3).getByLabel('Quantity: 10', { exact: true })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Parts', exact: true }).first().getByRole('listitem')).toHaveCount(2);
+  const fewer = manyRow.getByRole('button', { name: 'Show fewer parts', exact: true });
+  await expect(fewer).toHaveAttribute('aria-expanded', 'true');
+  await fewer.click();
+  await expect(manyRow.getByRole('listitem')).toHaveCount(2);
+  await expect(more).toHaveAttribute('aria-expanded', 'false');
   await page.goto(`/records/${original.entityId}`);
   const table = page.getByRole('table', { name: 'Sales parts', exact: true });
   await expect(table.getByRole('columnheader')).toHaveText(['Product', 'Part ID', 'Machine', 'Quantity']);
@@ -629,9 +650,6 @@ test('sales parts show stacked names, catalog IDs and paired quantities after Ne
   const longPart = page.getByRole('list', { name: 'Parts', exact: true }).first().getByRole('listitem').first();
   await expect(longPart.getByText(products[0].name, { exact: true })).toBeVisible();
   await expect(longPart.getByLabel('Quantity: 2', { exact: true })).toBeVisible();
-  const nameBox = await longPart.getByText(products[0].name, { exact: true }).boundingBox();
-  const quantityBox = await longPart.getByLabel('Quantity: 2', { exact: true }).boundingBox();
-  expect(nameBox!.x + nameBox!.width).toBeLessThanOrEqual(quantityBox!.x);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
   await page.goto('/records');
@@ -643,9 +661,9 @@ test('sales parts show stacked names, catalog IDs and paired quantities after Ne
   const unavailable = page.getByRole('list', { name: 'Parts', exact: true }).first();
   await expect(unavailable.getByRole('listitem')).toHaveCount(2);
   await expect(unavailable.getByRole('listitem').first()).toContainText('Unavailable part');
-  await expect(unavailable.getByRole('listitem').first()).toContainText('Part ID: gear-product');
+  await expect(unavailable.getByRole('listitem').first().getByLabel('Part ID: gear-product', { exact: true })).toBeVisible();
   await expect(unavailable.getByRole('listitem').first().getByLabel('Quantity: 2', { exact: true })).toBeVisible();
-  await expect(unavailable.getByRole('listitem').nth(1)).toContainText('Part ID: seal-product');
+  await expect(unavailable.getByRole('listitem').nth(1).getByLabel('Part ID: seal-product', { exact: true })).toBeVisible();
   await expect(unavailable.getByRole('listitem').nth(1).getByLabel('Quantity: 5', { exact: true })).toBeVisible();
 });
 
