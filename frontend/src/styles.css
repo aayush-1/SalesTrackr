@@ -607,6 +607,60 @@ tbody tr:hover {
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+.record-parts-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 220px;
+  max-width: 440px;
+  white-space: normal;
+}
+.record-parts-list {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.record-parts-list li {
+  min-width: 0;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid #e8eee1;
+  border-radius: 4px;
+  background: #f5f7f1;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.record-parts-list strong {
+  color: #3c593e;
+  font-weight: 600;
+}
+.record-part-id {
+  color: #7b8876;
+  font-size: 10px;
+}
+.record-part-quantity {
+  color: #3c593e;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.record-parts-toggle {
+  flex-shrink: 0;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: #3c593e;
+  font-size: 10px;
+  white-space: nowrap;
+}
+.record-parts-toggle:hover {
+  text-decoration: underline;
+}
 .account-location {
   white-space: pre-wrap;
   overflow-wrap: anywhere;

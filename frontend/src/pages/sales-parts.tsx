@@ -127,9 +127,12 @@ export function SalesPartsPanel({ row, busy = false }: { row: Revision<SalesReco
   const account = useResource<Detail<Account>>(`/entities/account/${row.data.accountId}`);
   return <section className="panel details-panel"><div className="section-heading compact"><h2>Parts</h2>{!row.data.discarded && <button className="text-button" disabled={busy} onClick={() => setEditing(true)}><Pencil size={15} />Edit parts</button>}</div>
     {products.error && <Alert>{products.error}</Alert>}
-    {!row.data.parts?.length ? <p className="muted">No catalog parts added.</p> : <div className="table-scroll"><table aria-label="Sales parts"><thead><tr><th>Product</th><th>Machine</th><th>Quantity</th></tr></thead><tbody>{row.data.parts.map(part => <tr key={part.id}>
-      <td>{products.items.find(product => product.id === part.productId)?.name || 'Loading product...'}</td><td>{account.data?.revision.data.machines?.find(m => m.id === part.machineId)?.name || 'Machine not specified'}</td><td>{part.quantity ?? 'Not recorded'}</td>
-    </tr>)}</tbody></table></div>}
+    {!row.data.parts?.length ? <p className="muted">No catalog parts added.</p> : <div className="table-scroll"><table aria-label="Sales parts"><thead><tr><th>Product</th><th>Part ID</th><th>Machine</th><th>Quantity</th></tr></thead><tbody>{row.data.parts.map(part => {
+      const product = products.items.find(product => product.id === part.productId);
+      return <tr key={part.id}>
+        <td>{product?.name || (products.loading ? 'Loading product...' : 'Unavailable product')}</td><td>{product?.partNumber || part.productId}</td><td>{account.data?.revision.data.machines?.find(m => m.id === part.machineId)?.name || 'Machine not specified'}</td><td>{part.quantity ?? 'Not recorded'}</td>
+      </tr>;
+    })}</tbody></table></div>}
     {editing && <PartsEditor key={row.id} row={row} close={() => setEditing(false)} />}
   </section>;
 }
