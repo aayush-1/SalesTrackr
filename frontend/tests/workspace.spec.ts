@@ -297,7 +297,7 @@ test('create account and record, progress, pay, close, filter and retain history
   await page.goto('/view/feedback-pending');
   await page.getByLabel('Search', { exact: true }).fill(account);
   await expect(page.locator('tbody tr')).toHaveCount(1);
-  await expect(page.locator('tbody .badge')).toHaveText('Closed');
+  await expect(page.getByRole('columnheader', { name: 'Current sales stage', exact: true })).toHaveCount(0);
   await expect(page.getByLabel('Current sales stage', { exact: true })).toHaveCount(0);
   await page.screenshot({ path: 'test-results/feedback-pending.png', fullPage: true });
   await page.getByRole('link', { name: account, exact: true }).click();
@@ -401,7 +401,8 @@ test('payment can be received at Order in hand without advancing the sales stage
     await page.getByLabel('Search', { exact: true }).fill(notes);
     await expect(page.locator('.table-caption strong')).toHaveText(String(count));
     await expect(page.locator('tbody tr')).toHaveCount(count);
-    if (count) await expect(page.locator('tbody .badge')).toHaveText('Order in hand');
+    if (view === 'paid') await expect(page.locator('tbody .badge')).toHaveText('Order in hand');
+    if (view === 'orders') await expect(page.getByRole('columnheader', { name: 'Current sales stage', exact: true })).toHaveCount(0);
     if (view === 'paid') await expect(page.getByLabel('Current sales stage', { exact: true })).toHaveValue('order_received');
   }
   await page.goto(recordUrl);
@@ -509,17 +510,15 @@ test('follow-up and notes do not advance a stage', async ({ page }) => {
   if (contact) await expect(page.getByText(contactName, { exact: true })).toBeVisible();
 });
 
-test('sales filters use acquisition dates and only relevant current stages', async ({ page }) => {
+test('sales filters use acquisition dates and hide redundant stage columns', async ({ page }) => {
   const stageOptions = page.getByLabel('Current sales stage', { exact: true }).locator('option');
-  for (const [view, stage] of [
-    ['leads', 'new_lead'], ['followups', 'follow_up'], ['orders', 'order_received'],
-    ['dispatched', 'dispatched'], ['delivered', 'delivered'], ['closed', 'closed'],
-  ]) {
+  for (const view of ['leads', 'followups', 'orders', 'dispatched', 'delivered', 'closed']) {
     await page.goto(`/view/${view}`);
     await expect(page.getByLabel('Current sales stage', { exact: true })).toHaveCount(0);
     await expect(page.getByLabel('Filter by date')).toHaveCount(0);
-    await expect(page.locator(`tbody .stage-${stage}`).first()).toBeVisible();
-    await expect(page.locator(`tbody .badge:not(.stage-${stage})`)).toHaveCount(0);
+    await expect(page.locator('tbody tr').first()).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Current sales stage', exact: true })).toHaveCount(0);
+    await expect(page.locator('tbody .badge')).toHaveCount(0);
     await expect(page.getByRole('columnheader', { name: 'Lead acquired' })).toHaveAttribute('aria-sort', 'descending');
     const dates = await page.locator('tbody time').evaluateAll(elements => elements.map(el => el.getAttribute('datetime') || ''));
     expect(dates).toEqual([...dates].sort().reverse());
@@ -531,6 +530,7 @@ test('sales filters use acquisition dates and only relevant current stages', asy
   for (const [view, options] of scopedViews) {
     await page.goto(`/view/${view}`);
     await expect(stageOptions).toHaveText([...options]);
+    await expect(page.getByRole('columnheader', { name: 'Current sales stage', exact: true })).toBeVisible();
   }
   await page.goto('/view/followups');
   await expect(page.getByRole('heading', { name: 'Follow-ups', exact: true })).toBeVisible();
@@ -550,6 +550,103 @@ test('sales filters use acquisition dates and only relevant current stages', asy
   await page.getByLabel('Lead acquired date', { exact: true }).selectOption('all');
   await expect(page.getByLabel('Filter by date')).toHaveCount(0);
   await expect(stageOptions).toHaveText(['All stages in this view', 'New lead', 'Follow-up', 'Order in hand', 'Dispatched', 'Delivered', 'Closed']);
+});
+
+test('sales parts show stacked names, catalog IDs and paired quantities after New leads', async ({ page, request }) => {
+  const response = await (await request.get('/api/records?limit=1')).json();
+  const original = response.items[0];
+  const products = [
+    { id: 'gear-product', name: 'Drive gear', partNumber: 'GEAR-002' },
+    { id: 'seal-product', name: 'Seal kit', partNumber: 'SEAL-014' },
+    { id: 'washer-product', name: 'Unnumbered washer', partNumber: '' },
+  ];
+  const parts = [
+    { id: 'gear-line', productId: 'gear-product', machineId: null, quantity: 2 },
+    { id: 'seal-line', productId: 'seal-product', machineId: null, quantity: 5 },
+  ];
+  const row = { ...original, accountName: 'Parts display example', data: { ...original.data, parts, productNotes: 'Original enquiry notes' } };
+  const legacy = { ...row, entityId: 'legacy-sale', accountName: 'Legacy parts example', data: { ...row.data, parts: [
+    { id: 'washer-line', productId: 'washer-product', machineId: null },
+    { id: 'missing-line', productId: 'missing-product', machineId: null, quantity: 3 },
+  ] } };
+  const empty = { ...row, entityId: 'empty-sale', accountName: 'No parts example', data: { ...row.data, parts: [] } };
+  let catalogRequests = 0, failCatalog = false;
+  await page.route('**/api/me', async route => {
+    const identity = await route.fetch();
+    await route.fulfill({ response: identity, json: { ...await identity.json(), manufacturingEnabled: true } });
+  });
+  await page.route('**/api/records?**', route =>
+    route.fulfill({ json: { ...response, items: [row, legacy, empty], total: 3 } }));
+  await page.route(`**/api/records/${original.entityId}/detail`, async route => {
+    const detail = await route.fetch();
+    await route.fulfill({ response: detail, json: { ...await detail.json(), revision: row } });
+  });
+  await page.route('**/api/parts/catalog?**', route => {
+    catalogRequests++;
+    if (failCatalog) return route.fulfill({ status: 503, json: { error: { message: 'Catalog temporarily unavailable.' } } });
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+    return route.fulfill({ json: { items: products.slice(offset, offset + 2), total: products.length } });
+  });
+  await page.goto('/view/leads');
+  await expect(page.getByRole('columnheader')).toHaveText([
+    'Company / location', 'Product / requirement', 'Lead acquired ↓', 'Stage date', 'Next follow-up', 'Open',
+  ]);
+  await expect(page.locator('tbody .record-summary').first()).toHaveText('Original enquiry notes');
+  expect(catalogRequests).toBe(0);
+
+  for (const view of ['followups', 'orders', 'dispatched', 'delivered', 'closed', 'feedback-pending', 'pending', 'paid']) {
+    await page.goto(`/view/${view}`);
+    await expect(page.getByRole('columnheader', { name: 'Parts', exact: true })).toBeVisible();
+    await expect(page.getByRole('columnheader', { name: 'Product / requirement', exact: true })).toHaveCount(0);
+    const partsList = page.getByRole('list', { name: 'Parts', exact: true }).first();
+    await expect(partsList.getByRole('listitem')).toHaveCount(2);
+    for (const [name, id, quantity] of [['Drive gear', 'GEAR-002', '2'], ['Seal kit', 'SEAL-014', '5']]) {
+      const item = partsList.getByRole('listitem').filter({ hasText: name });
+      await expect(item.getByText(name, { exact: true })).toBeVisible();
+      await expect(item.getByText(`Part ID: ${id}`, { exact: true })).toBeVisible();
+      await expect(item.getByLabel(`Quantity: ${quantity}`, { exact: true })).toBeVisible();
+    }
+    const legacyList = page.getByRole('list', { name: 'Parts', exact: true }).nth(1);
+    await expect(legacyList.getByRole('listitem')).toHaveCount(2);
+    await expect(legacyList.getByRole('listitem').first()).toContainText('Part ID: washer-product');
+    await expect(legacyList.getByRole('listitem').first().getByLabel('Quantity: Not recorded', { exact: true })).toBeVisible();
+    await expect(legacyList.getByRole('listitem').nth(1)).toContainText('Unavailable part');
+    await expect(legacyList.getByRole('listitem').nth(1)).toContainText('Part ID: missing-product');
+    await expect(legacyList.getByRole('listitem').nth(1).getByLabel('Quantity: 3', { exact: true })).toBeVisible();
+    await expect(page.locator('tbody tr').nth(2)).toContainText('No catalog parts added.');
+    await expect(page.getByRole('columnheader', { name: 'Current sales stage', exact: true }))
+      .toHaveCount(['pending', 'paid'].includes(view) ? 1 : 0);
+  }
+  await page.goto(`/records/${original.entityId}`);
+  const table = page.getByRole('table', { name: 'Sales parts', exact: true });
+  await expect(table.getByRole('columnheader')).toHaveText(['Product', 'Part ID', 'Machine', 'Quantity']);
+  await expect(table.locator('tbody tr').first().getByRole('cell')).toHaveText(['Drive gear', 'GEAR-002', 'Machine not specified', '2']);
+  await expect(table.locator('tbody tr').nth(1).getByRole('cell')).toHaveText(['Seal kit', 'SEAL-014', 'Machine not specified', '5']);
+
+  products[0].name = 'Drive gear with an extra-long specification for the main printing press';
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/view/orders');
+  const longPart = page.getByRole('list', { name: 'Parts', exact: true }).first().getByRole('listitem').first();
+  await expect(longPart.getByText(products[0].name, { exact: true })).toBeVisible();
+  await expect(longPart.getByLabel('Quantity: 2', { exact: true })).toBeVisible();
+  const nameBox = await longPart.getByText(products[0].name, { exact: true }).boundingBox();
+  const quantityBox = await longPart.getByLabel('Quantity: 2', { exact: true }).boundingBox();
+  expect(nameBox!.x + nameBox!.width).toBeLessThanOrEqual(quantityBox!.x);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await page.goto('/records');
+  await expect(page.getByRole('columnheader', { name: 'Product / requirement', exact: true })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Current sales stage', exact: true })).toBeVisible();
+  failCatalog = true;
+  await page.goto('/view/orders');
+  await expect(page.getByRole('alert')).toContainText('Catalog temporarily unavailable.');
+  const unavailable = page.getByRole('list', { name: 'Parts', exact: true }).first();
+  await expect(unavailable.getByRole('listitem')).toHaveCount(2);
+  await expect(unavailable.getByRole('listitem').first()).toContainText('Unavailable part');
+  await expect(unavailable.getByRole('listitem').first()).toContainText('Part ID: gear-product');
+  await expect(unavailable.getByRole('listitem').first().getByLabel('Quantity: 2', { exact: true })).toBeVisible();
+  await expect(unavailable.getByRole('listitem').nth(1)).toContainText('Part ID: seal-product');
+  await expect(unavailable.getByRole('listitem').nth(1).getByLabel('Quantity: 5', { exact: true })).toBeVisible();
 });
 
 test('company location changes appear on every linked sale without an enquiry title', async ({ page }) => {

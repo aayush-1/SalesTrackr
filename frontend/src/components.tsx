@@ -3,6 +3,7 @@ import { cloneElement, isValidElement, useEffect, useId, useRef } from 'react';
 import type { FormEvent, FormHTMLAttributes, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { currentStage, currentStageDates, formatDate, labels, stages } from './types';
+import type { Product } from './manufacturing-types';
 import type { Meta, Revision, SalesRecord } from './types';
 
 export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?: string }) {
@@ -109,15 +110,26 @@ export function PaymentBadge({ data }: { data: SalesRecord }) {
   if (!data.stageDates.order_received) return <span className="muted">Not applicable</span>;
   return <span className={`badge ${data.paymentReceived ? 'paid' : 'unpaid'}`}>{data.paymentReceived ? 'Received' : 'Pending'}</span>;
 }
-export function RecordTable({ rows, showDiscardDetails = false }: { rows: Revision<SalesRecord>[]; showDiscardDetails?: boolean }) {
+export function RecordTable({ rows, showDiscardDetails = false, showStage = true, partsCatalog }: {
+  rows: Revision<SalesRecord>[]; showDiscardDetails?: boolean; showStage?: boolean;
+  partsCatalog?: { items: Product[]; loading: boolean };
+}) {
+  const products = new Map(partsCatalog?.items.map(product => [product.id, product]));
   return <div className="table-scroll"><table><thead><tr>
-    <th>Company / location</th><th>Product / requirement</th><th aria-sort="descending" title="Newest lead-acquired date first">Lead acquired <span aria-hidden="true">↓</span></th><th>Current sales stage</th><th>Stage date</th><th>Next follow-up</th>
+    <th>Company / location</th><th>{partsCatalog ? 'Parts' : 'Product / requirement'}</th><th aria-sort="descending" title="Newest lead-acquired date first">Lead acquired <span aria-hidden="true">↓</span></th>{showStage && <th>Current sales stage</th>}<th>Stage date</th><th>Next follow-up</th>
     {showDiscardDetails && <><th>Discarded on</th><th>Discard remark</th></>}<th><span className="sr-only">Open</span></th>
   </tr></thead><tbody>{rows.map(row => <tr key={row.entityId}>
     <td><Link className="record-title" to={`/records/${row.entityId}`}>{row.accountName}</Link><span className="cell-sub">{row.accountLocation || 'Location not added'}</span></td>
-    <td><span className="record-summary" title={row.data.productNotes}>{row.data.productNotes || 'No product notes'}</span></td>
-    <td><time dateTime={row.data.stageDates.new_lead}>{formatDate(row.data.stageDates.new_lead)}</time></td><td><StageBadge record={row.data} />
-      {row.data.discarded && <span className="cell-sub">Last stage: {labels[currentStage(row.data)]}</span>}</td>
+    <td>{partsCatalog ? row.data.parts?.length ? <ul className="record-parts-list" aria-label="Parts">{row.data.parts.map(part => {
+      const product = products.get(part.productId);
+      return <li key={part.id}><div className="record-part-text">
+        <strong>{product?.name || (partsCatalog.loading ? 'Loading part...' : 'Unavailable part')}</strong>
+        <span>Part ID: {product?.partNumber || part.productId}</span>
+      </div><span className="record-part-quantity" aria-label={`Quantity: ${part.quantity ?? 'Not recorded'}`}>Qty <strong>{part.quantity ?? 'Not recorded'}</strong></span></li>;
+    })}</ul> : <span className="muted">No catalog parts added.</span>
+      : <span className="record-summary" title={row.data.productNotes}>{row.data.productNotes || 'No product notes'}</span>}</td>
+    <td><time dateTime={row.data.stageDates.new_lead}>{formatDate(row.data.stageDates.new_lead)}</time></td>{showStage && <td><StageBadge record={row.data} />
+      {row.data.discarded && <span className="cell-sub">Last stage: {labels[currentStage(row.data)]}</span>}</td>}
     <td>{formatDate(currentStageDates(row.data)[currentStage(row.data)])}</td>
     <td>{row.data.nextFollowUpOn ? formatDate(row.data.nextFollowUpOn) : '—'}</td>
     {showDiscardDetails && <><td>{formatDate(row.data.discardedOn)}</td><td><span className="record-summary" title={row.data.discardNote}>{row.data.discardNote}</span></td></>}

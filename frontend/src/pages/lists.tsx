@@ -5,6 +5,8 @@ import { api, ApiError, generationHeaders, RefreshContext, useFormWorkspace, use
 import { Alert, Completeness, Empty, Field, Loading, PageHeader, RecordTable, SaveButton } from '../components';
 import { formatDate, labels, views } from '../types';
 import type { Account, Dashboard, Detail, Kind, Me, Page, Revision, SalesRecord } from '../types';
+import type { Product } from '../manufacturing-types';
+import { useDirectory } from './sales-parts';
 
 export function DashboardPage() {
   const me = useOutletContext<Me | null>();
@@ -78,6 +80,8 @@ export function RecordList({ view = 'all', accountId }: { view?: string; account
   const dateReady = period === 'all' || (period === 'today' && !!me) || (period === 'month' && !!month)
     || (period === 'day' && !!start) || (period === 'range' && !!(start || end));
   const { data, error, loading } = useResource<Page<SalesRecord>>(dateReady ? `/records?${query}` : null);
+  const showParts = !spec.stages.includes('new_lead');
+  const products = useDirectory<Product>(showParts && me?.manufacturingEnabled ? '/parts/catalog' : null);
   const pdfQuery = new URLSearchParams(query); pdfQuery.delete('offset'); pdfQuery.delete('limit');
   const pdf = usePdfDownload(`/records/orders/pdf?${pdfQuery}`, 'order-in-hand.pdf');
   const reset = () => setOffset(0);
@@ -99,10 +103,12 @@ export function RecordList({ view = 'all', accountId }: { view?: string; account
         {view === 'followups' && <Field label="Follow-up due"><select value={due} onChange={e => { setDue(e.target.value); reset(); }}><option value="all">Any due date</option><option value="today">Due today</option><option value="overdue">Overdue</option></select></Field>}
       </div></fieldset>
       {dateReady && error && <Alert>{error}</Alert>}
+      {showParts && products.error && <Alert>{products.error}</Alert>}
       {pdf.error && <Alert>{pdf.error}</Alert>}
       {!dateReady ? <Empty title="Choose a lead acquisition date" text="Select a date or month to see those leads and their current progress." /> : loading ? <Loading /> : data && <>
         <div className="table-caption"><span><strong>{data.total}</strong> record{data.total === 1 ? '' : 's'}</span><small>{period === 'all' ? 'All lead acquisition dates' : 'Filtered by lead acquired date'} · newest first · India time</small></div>
-        {data.items.length ? <RecordTable rows={data.items} showDiscardDetails={view === 'discarded'} /> : <Empty title="Nothing in this view" text="Try another date or status, or add a new sales record." />}
+        {data.items.length ? <RecordTable rows={data.items} showDiscardDetails={view === 'discarded'} showStage={spec.stages.length > 1}
+          partsCatalog={showParts ? products : undefined} /> : <Empty title="Nothing in this view" text="Try another date or status, or add a new sales record." />}
         <div className="pagination"><span>{data.total ? offset + 1 : 0}–{Math.min(offset + 25, data.total)} of {data.total}</span><div><button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 25))}>Previous</button><button disabled={offset + 25 >= data.total} onClick={() => setOffset(offset + 25)}>Next</button></div></div>
       </>}
     </section>
