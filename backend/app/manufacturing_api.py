@@ -10,6 +10,7 @@ from .manufacturing_records import manufacturing_records_router
 from .manufacturing_recovery_api import manufacturing_recovery_router
 from .manufacturing_spreadsheet import manufacturing_spreadsheet_router
 from .manufacturing_storage import ManufacturingRepository
+from .manufacturing_tools import manufacturing_tools_router
 
 
 def manufacturing_router(settings, shared_recovery):
@@ -47,6 +48,7 @@ def manufacturing_router(settings, shared_recovery):
         return result
 
     router.include_router(manufacturing_records_router(repo))
+    router.include_router(manufacturing_tools_router(repo))
     router.include_router(manufacturing_recovery_router())
     router.include_router(manufacturing_cleanup_router(repo, shared_recovery))
     router.include_router(manufacturing_spreadsheet_router(repo, settings))

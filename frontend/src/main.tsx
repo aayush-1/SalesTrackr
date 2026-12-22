@@ -18,6 +18,7 @@ import {
   ManufacturingSettings, ManufacturingShell,
 } from './pages/manufacturing';
 import { BuildDetail, BuildDirectory } from './pages/producttrackr';
+import { ToolsInventoryPage } from './pages/manufacturing-tools';
 import { ManufacturingRecordDetailPage, ManufacturingRecordsPage, NewManufacturingRecordPage } from './pages/manufacturing-records';
 import { WorkspaceSwitcher } from './workspace-switcher';
 import { SupplierWorkPage } from './pages/supplier-work';
@@ -141,6 +142,7 @@ createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><
     <Route path="partners/:id" element={<LegacySupplierRoute />} />
     <Route path="records" element={<ManufacturingRecordsPage />} />
     <Route path="supplier-work" element={<SupplierWorkPage />} />
+    <Route path="tools" element={<ToolsInventoryPage />} />
     <Route path="low-stock" element={<LowStockPage />} />
     <Route path="order-shortages" element={<OrderShortagePage />} />
     <Route path="model-parts" element={<ModelPartsPage />} />

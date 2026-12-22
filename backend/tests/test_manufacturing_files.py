@@ -186,7 +186,7 @@ def test_backed_up_links_recover_missing_mappings_without_drive_search(configure
     saved = backup(client)
     content = client.get(f"/api/backups/{saved['id']}/download").content
     data, manifest = read_archive(content)
-    assert manifest["version"] == 3
+    assert manifest["version"] == 4
     links = data["productFolders"]
     assert links["identity"] == settings.manufacturing_identity()
     assert links["rootId"] == settings.root_id

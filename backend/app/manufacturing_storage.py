@@ -551,6 +551,10 @@ class ManufacturingRepository:
         return commit(self.client.transaction())
 
     def plan(self, tx, action, target, body, actor):
+        if action.startswith("tool:"):
+            from .manufacturing_tools import ManufacturingTools
+
+            return ManufacturingTools(self).plan(tx, action.split(":")[1], body, actor)
         if action.startswith("record:"):
             from .manufacturing_records import ManufacturingRecords
 
@@ -644,6 +648,9 @@ class ManufacturingRepository:
             self.check(product, body.baseVersion)
             if action == "add-step":
                 fields = Step.model_validate(body.data).model_dump()
+                from .manufacturing_tools import ManufacturingTools
+
+                ManufacturingTools(self).snapshots(fields["toolIds"], tx)
                 self.read("operations", fields["operationId"], tx)
                 if self.ref("steps", body.id).get(transaction=tx).exists:
                     raise Problem("This operation step already exists.", 409, "record_exists")
@@ -684,6 +691,9 @@ class ManufacturingRepository:
             if step.get("removedAt"):
                 raise Problem("This operation was removed from the product.", 409, "step_removed")
             fields = Step.model_validate(body.data).model_dump()
+            from .manufacturing_tools import ManufacturingTools
+
+            ManufacturingTools(self).snapshots(fields["toolIds"], tx)
             if fields["operationId"] != step["operationId"]:
                 raise Problem("Changing a linked operation type is not supported.")
             put("steps", step, fields, target)

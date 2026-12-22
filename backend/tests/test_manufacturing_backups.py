@@ -15,6 +15,7 @@ from backend.app.backups import archive as sales_archive
 from backend.app.domain import Problem
 from backend.app.manufacturing_backups import (
     FILES,
+    PRE_TOOL_FILES,
     PRODUCT_FOLDERS_FILE,
     ManufacturingBackupManager,
     ManufacturingDriveBackupStore,
@@ -103,12 +104,13 @@ def legacy_snapshot(data):
 
 def legacy_archive(data, control, version):
     data = legacy_snapshot(data)
+    data.pop("tools", None)
     if version == 1:
         data.pop("productFolders", None)
     files = {
         {"suppliers": "partners.json", "assignments": "partner-links.json"}.get(kind, filename):
         json.dumps(data["partners" if kind == "suppliers" else kind]).encode()
-        for kind, filename in FILES.items()
+        for kind, filename in PRE_TOOL_FILES.items()
     }
     files["workspace-settings.json"] = json.dumps(data["settings"]).encode()
     if version == 2:

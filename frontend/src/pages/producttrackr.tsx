@@ -1,11 +1,11 @@
-import { ArrowDown, ArrowUp, ArrowUpRight, Building2, ChevronLeft, ChevronRight, Edit3, Layers, Plus, RefreshCw, Search, Star, Trash2, Users } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpRight, Building2, ChevronLeft, ChevronRight, Edit3, Layers, Plus, RefreshCw, Search, Star, Trash2, Users, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alert, Back, Empty, Field, Loading, markFormSaved, Modal, PageHeader, SaveButton, TrackedForm } from '../components';
 import { useManufacturing, useManufacturingDirectory, useManufacturingResource, useManufacturingSave } from '../manufacturing-api';
 import type {
-  Directory, ManufacturingDetail, ManufacturingPage, Master, Operation, Supplier, SupplierAssignment, Product, ProductOperation,
+  Directory, ManufacturingDetail, ManufacturingPage, Master, Operation, Supplier, SupplierAssignment, Product, ProductOperation, ManufacturingTool,
 } from '../manufacturing-types';
 import { ConnectedManufacturingRecords } from './manufacturing-records';
 import { ProductFiles } from './product-files';
@@ -13,6 +13,7 @@ import { useDirectory } from './sales-parts';
 import type { MachineModel, Revision } from '../types';
 import { StockEditor, StockHistory } from './inventory';
 import { AssignmentEditor } from './manufacturing-assignment';
+import { ToolList, toolCategories } from './manufacturing-tools';
 
 export const directories = {
   products: { title: 'Products', singular: 'product', description: 'The components you build, and how they come together.', Icon: Layers },
@@ -224,6 +225,8 @@ export function BuildDetail({ kind }: { kind: Directory }) {
 
 function StepEditor({ product, step, onClose }: { product: Product; step?: ProductOperation; onClose: () => void }) {
   const operations = useManufacturingDirectory('operations');
+  const tools = useManufacturingDirectory('tools');
+  const [toolIds, setToolIds] = useState(step?.toolIds || []);
   const [operationId, setOperation] = useState(step?.operationId || '');
   const [instructions, setInstructions] = useState(step?.instructions || '');
   const [creatingOperation, setCreatingOperation] = useState(false);
@@ -232,7 +235,7 @@ function StepEditor({ product, step, onClose }: { product: Product; step?: Produ
   const save = useManufacturingSave();
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const form = event.currentTarget; form.dataset.dirty = 'true';
-    const result = await save.save(step ? `/steps/${step.id}` : `/products/${product.id}/steps`, { operationId, instructions }, step?.version ?? product.version, step?.id, step ? 'PUT' : 'POST');
+    const result = await save.save(step ? `/steps/${step.id}` : `/products/${product.id}/steps`, { operationId, instructions, toolIds }, step?.version ?? product.version, step?.id, step ? 'PUT' : 'POST');
     if (result) { markFormSaved(form); onClose(); }
   };
   if (creatingOperation) return <MasterEditor kind="operations" refreshOnSave={false}
@@ -241,8 +244,10 @@ function StepEditor({ product, step, onClose }: { product: Product; step?: Produ
       setOperation(id); setDirty(true);
     }} />;
   const choices = [...operations.items, ...createdOperations.filter(o => !operations.items.some(existing => existing.id === o.id))];
+  const toolChoices = (tools.items as ManufacturingTool[]).filter(tool => !toolIds.includes(tool.id));
+  const toolsLocked = save.busy || save.unconfirmed;
   return <Modal title={step ? 'Edit product operation' : 'Add product operation'} onClose={() => { if (!save.busy && !save.unconfirmed) onClose(); }}>
-    <TrackedForm onSubmit={submit} data-dirty={dirty ? 'true' : 'false'} onChange={() => setDirty(true)}>{(save.error || operations.error) && <Alert>{save.error || operations.error}</Alert>}
+    <TrackedForm onSubmit={submit} data-dirty={dirty ? 'true' : 'false'} onChange={() => setDirty(true)}>{(save.error || operations.error || tools.error) && <Alert>{save.error || operations.error || tools.error}</Alert>}
       <div className="form-grid"><Field label="Operation" wide><select required value={operationId} disabled={!!step || operations.loading || save.busy || save.unconfirmed} onChange={e => {
         if (e.target.value === '__create__') setCreatingOperation(true);
         else setOperation(e.target.value);
@@ -250,8 +255,27 @@ function StepEditor({ product, step, onClose }: { product: Product; step?: Produ
         <option value="">Select an operation</option><option value="__create__">+ Create new operation...</option>
         {choices.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select></Field><Field label="Product-specific instructions" wide><textarea rows={4} maxLength={10000} value={instructions} disabled={save.busy || save.unconfirmed} onChange={e => setInstructions(e.target.value)} /></Field></div>
-      <p className="muted">Choose an existing operation or create one here. New operations are reusable in the <Link to="/manufacturing/operations">Operations directory</Link>. This step's suppliers stay specific to this product.</p>
-      <div className="form-actions"><SaveButton busy={save.busy} disabled={!operationId || operations.loading || !!operations.error}>{save.unconfirmed ? 'Retry same save' : step ? 'Save changes' : 'Add operation'}</SaveButton></div>
+      <div className="bt-tool-selector">
+        <Field label="Tools required (optional)"><select value="" disabled={toolsLocked || tools.loading || !!tools.error || !toolChoices.length || toolIds.length >= 30}
+          onChange={event => { const id = event.target.value; if (id) setToolIds(ids => ids.includes(id) ? ids : [...ids, id]); }}>
+          <option value="">{tools.loading ? 'Loading tools...' : toolIds.length >= 30 ? '30 tools selected' : !tools.items.length ? 'No tools in inventory' : !toolChoices.length ? 'All tools selected' : 'Add a tool...'}</option>
+          {Object.entries(toolCategories).map(([category, title]) => {
+            const items = toolChoices.filter(tool => tool.category === category);
+            return !!items.length && <optgroup key={category} label={title}>{items.map(tool => <option key={tool.id} value={tool.id}>
+              {tool.code} · {tool.name}{tool.checkout ? ` (with ${tool.checkout.supplierName})` : ''}
+            </option>)}</optgroup>;
+          })}
+        </select></Field>
+        {!!toolIds.length && <ul className="bt-selected-tools" aria-label="Selected tools">{toolIds.map(id => {
+          const tool = tools.items.find(item => item.id === id) as ManufacturingTool | undefined;
+          return <li key={id} title={tool ? [tool.specifications, tool.checkout ? `Currently with ${tool.checkout.supplierName}` : ''].filter(Boolean).join('\n') : undefined}>
+            <span>{tool ? <><strong>{tool.code}</strong> · {tool.name}</> : tools.loading ? 'Loading tool...' : 'Unavailable tool'}</span>
+            <button type="button" className="icon-button" aria-label={`Remove tool ${tool?.code || id}`} disabled={toolsLocked}
+              onClick={() => { setToolIds(ids => ids.filter(key => key !== id)); setDirty(true); }}><X size={14} /></button>
+          </li>;
+        })}</ul>}
+      </div>
+      <div className="form-actions"><SaveButton busy={save.busy} disabled={!save.unconfirmed && (!operationId || operations.loading || !!operations.error || tools.loading || !!tools.error)}>{save.unconfirmed ? 'Retry same save' : step ? 'Save changes' : 'Add operation'}</SaveButton></div>
     </TrackedForm>
   </Modal>;
 }
@@ -318,6 +342,7 @@ function RemoveAssignment({ step, assignment, assignments, suppliers, onClose }:
 
 function ProductSteps({ data }: { data: ManufacturingDetail }) {
   const product = data.entity as Product;
+  const tools = useManufacturingDirectory('tools');
   const [editor, setEditor] = useState<{ type: 'step' | 'assign' | 'remove' | 'remove-step'; step?: ProductOperation; assignment?: SupplierAssignment } | null>(null);
   const action = useManufacturingSave();
   const disabled = action.busy || action.unconfirmed;
@@ -329,6 +354,7 @@ function ProductSteps({ data }: { data: ManufacturingDetail }) {
     <div className="bt-section-heading"><div><h2>Manufacturing operations</h2><p>This reusable process defines the route and linked supplier choices. Actual assignments and progress belong to manufacturing records.</p></div>
       <button className="button primary" disabled={disabled} onClick={() => setEditor({ type: 'step' })}><Plus size={16} />Add operation</button></div>
     {action.error && <Alert>{action.error}{action.unconfirmed && <> <button className="text-button" disabled={action.busy} onClick={() => void action.retry()}>Retry same change</button></>}</Alert>}
+    {tools.error && <Alert>{tools.error}</Alert>}
     {!data.steps.length ? <section className="panel"><Empty title="Build this product's process" text="Add the operations in manufacturing order, then connect the companies and people carrying them out." /></section>
       : <div className="bt-steps">{data.steps.map((step, index) => {
         const operation = data.operations.find(o => o.id === step.operationId)!;
@@ -341,6 +367,9 @@ function ProductSteps({ data }: { data: ManufacturingDetail }) {
             <button className="icon-button" disabled={disabled} aria-label={`Edit ${operation.name} instructions`} onClick={() => setEditor({ type: 'step', step })}><Edit3 size={16} /></button>
             <button className="icon-button" disabled={disabled} aria-label={`Remove ${operation.name} from product`} onClick={() => setEditor({ type: 'remove-step', step })}><Trash2 size={16} /></button>
           </div></div>
+          {!!step.toolIds?.length && <div className="bt-step-tools"><strong>Required tools</strong>
+            {tools.loading ? <p className="muted">Loading tools...</p> : <ToolList tools={step.toolIds.map(id => tools.items.find(tool => tool.id === id)).filter((tool): tool is ManufacturingTool => !!tool)} />}
+          </div>}
           {!assignments.length ? <div className="bt-unassigned">No supplier linked. Add the companies or people eligible to perform this operation.</div>
             : <div className="table-scroll"><table><thead><tr><th>Linked supplier</th><th>Company contact</th><th>Process link</th><th>Actions</th></tr></thead><tbody>{assignments.map(assignment => {
               const supplier = data.suppliers.find(p => p.id === assignment.supplierId)!;
