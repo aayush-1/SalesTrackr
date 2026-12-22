@@ -10,6 +10,7 @@ from pydantic import Field
 
 from .domain import Identifier, Model, PartQuantity, Problem, Text, now, today
 from .manufacturing_domain import Command
+from .manufacturing_tools import ManufacturingTools, ToolConfirmations
 from .storage import digest
 
 RecordView = Literal["active", "all", "ready", "in_progress", "completed", "cancelled"]
@@ -63,9 +64,10 @@ class WorkAssignment(Model):
 
 class WorkReassignment(WorkAssignment):
     reason: Text = Field(min_length=1)
+    transferredToolIds: list[Identifier] = Field(default_factory=list, max_length=30)
 
 
-class WorkCompletion(Model):
+class WorkCompletion(ToolConfirmations):
     stepId: Identifier
     occurredOn: date | None = None
     note: Text = ""
@@ -76,7 +78,7 @@ class WorkCorrection(Model):
     reason: Text = Field(min_length=1)
 
 
-class WorkCancellation(Model):
+class WorkCancellation(ToolConfirmations):
     reason: Text = Field(min_length=1)
 
 
@@ -112,6 +114,9 @@ class ManufacturingRecords:
                     "operationId": step["operationId"],
                     "name": operations[step["operationId"]]["name"],
                     "instructions": step["instructions"],
+                    **({"tooling": ManufacturingTools(self.repo).snapshots(
+                        step["toolIds"], transaction,
+                    )} if step.get("toolIds") else {}),
                 }
             )
         source = {
@@ -303,11 +308,19 @@ class ManufacturingRecords:
                 event["reason"] = data.reason
             elif action == "undo":
                 data = WorkCorrection.model_validate(body.data)
-                index = (
-                    (record["currentIndex"] - 1)
-                    if record["status"] == "ready"
-                    else (len(record["operations"]) - 1 if record["status"] == "completed" else -1)
+                # Older undos reopened work without reversing the recorded tool pickup.
+                incomplete_tool_undo = (
+                    record["status"] == "in_progress"
+                    and bool(record["operations"][record["currentIndex"]].get("returnedToolIds"))
                 )
+                if incomplete_tool_undo:
+                    index = record["currentIndex"]
+                elif record["status"] == "ready":
+                    index = record["currentIndex"] - 1
+                elif record["status"] == "completed":
+                    index = len(record["operations"]) - 1
+                else:
+                    index = -1
                 if index < 0 or record["operations"][index]["id"] != data.stepId:
                     raise Problem(
                         "Only the last completion can be undone, before the next operation starts.",
@@ -315,16 +328,17 @@ class ManufacturingRecords:
                         "cannot_undo",
                     )
                 previous = record["operations"][index]
-                if previous["status"] != "completed":
+                if previous["status"] != "completed" and not incomplete_tool_undo:
                     raise Problem("This operation is not completed.", 409, "cannot_undo")
                 event.update(
                     {
                         "stepId": previous["id"],
                         "operationName": previous["name"],
-                        "previousCompletedOn": previous["completedOn"],
                         "reason": data.reason,
                     }
                 )
+                if previous["completedOn"]:
+                    event["previousCompletedOn"] = previous["completedOn"]
                 if record["status"] == "ready":
                     record["operations"][record["currentIndex"]]["status"] = "pending"
                 previous["status"], previous["completedOn"], previous["completionNote"] = (
@@ -396,6 +410,20 @@ class ManufacturingRecords:
                     else:
                         record["currentIndex"], record["status"] = next_index, "ready"
                         record["operations"][next_index]["status"] = "ready"
+            writes.extend(ManufacturingTools(self.repo).custody(
+                transaction, action, old, record, data, actor,
+            ))
+            if action in ("assign", "complete", "reassign", "cancel", "undo"):
+                work = record["operations"][
+                    record["currentIndex"] if action == "undo" else old["currentIndex"]
+                ]
+                if work.get("tooling"):
+                    event.update({"stepId": work["id"], "operationName": work["name"]})
+                    event["tooling"] = work["tooling"]
+                    if action in ("complete", "cancel"):
+                        event["collectedToolIds"] = data.collectedToolIds
+                    elif action == "reassign":
+                        event["transferredToolIds"] = data.transferredToolIds
         saved = self.repo.changed(old, self.project(record), actor, body.id)
         if len(json.dumps(saved).encode()) > 900_000:
             raise Problem("This manufacturing record is too large to save safely.")

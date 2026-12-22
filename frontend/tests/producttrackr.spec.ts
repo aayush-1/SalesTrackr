@@ -218,7 +218,7 @@ test('manufacturing edits retain unsaved-change and stale-version protection', a
   await page.getByRole('button', { name: 'Add operation', exact: true }).click();
   await page.getByLabel('Product-specific instructions').fill('Keep this draft');
   page.once('dialog', d => d.dismiss());
-  await page.getByRole('dialog').getByRole('link', { name: 'Operations directory' }).click();
+  await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await expect(page).toHaveURL(product);
   await expect(page.getByLabel('Product-specific instructions')).toHaveValue('Keep this draft');
   page.once('dialog', d => d.accept());

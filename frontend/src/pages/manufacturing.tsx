@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useSearchParams } from 'react-router-dom';
-import { ArrowRight, ClipboardList, Factory, LayoutDashboard, Menu, PanelLeftClose, Plus, RefreshCw, Settings as SettingsIcon } from 'lucide-react';
+import { ArrowRight, ClipboardList, Factory, LayoutDashboard, Menu, PanelLeftClose, Plus, RefreshCw, Settings as SettingsIcon, Wrench } from 'lucide-react';
 import { Alert, Loading, PageHeader } from '../components';
 import { ManufacturingContext, manufacturingApi, useManufacturingResource } from '../manufacturing-api';
 import type { Directory, ManufacturingMeta, ManufacturingPage, ManufacturingRecordCounts, ManufacturingRecordView } from '../manufacturing-types';
@@ -39,6 +39,7 @@ export function ManufacturingShell() {
         <NavLink to="/manufacturing/low-stock" onClick={() => setOpen(false)}><ClipboardList size={18} />Low stock</NavLink>
         <div className="nav-label">BUILD & CONNECT</div>
         {(Object.entries(directories) as [Directory, typeof directories[Directory]][]).map(([kind, { title, Icon }]) => <NavLink key={kind} to={`/manufacturing/${kind}`} onClick={() => setOpen(false)}><Icon size={18} />{title}</NavLink>)}
+        <NavLink to="/manufacturing/tools" onClick={() => setOpen(false)}><Wrench size={18} />Tools inventory</NavLink>
         <NavLink to="/manufacturing/model-parts" onClick={() => setOpen(false)}><ClipboardList size={18} />Master Product's List</NavLink>
       </nav>
       <div className="unit-sidebar-note"><Factory size={18} /><strong>From process to progress</strong><p>Independent jobs. Clear responsibility. One operation at a time.</p></div>

@@ -2431,12 +2431,37 @@ th {
 .bt-step td { white-space: normal; min-width: 130px; }
 .bt-step td:first-child { min-width: 190px; }
 .bt-step td:last-child { min-width: 90px; }
+.bt-tool-stats { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.bt-tool-list { margin: 10px 0; padding-left: 19px; overflow-wrap: anywhere; }
+.bt-tool-list li { margin: 7px 0; }
+.bt-step-tools { padding: 0 23px 15px; }
+.bt-tool-selector { margin: 18px 0; }
+.bt-tool-selector select { width: 100%; min-width: 0; }
+.bt-selected-tools { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 10px 0 0; padding: 0; }
+.bt-selected-tools li { display: flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 8px 6px 12px; border: 1px solid #dfe5ed; border-radius: 20px; background: #eef3f9; }
+.bt-selected-tools li>span { min-width: 0; overflow-wrap: anywhere; }
+.bt-selected-tools .icon-button { flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%; }
+.bt-tool-confirmations { border: 0; margin: 18px 0; padding: 0; min-width: 0; }
+.bt-tool-confirmations legend { font-weight: 600; }
+.bt-tool-confirmation { position: relative; display: flex; align-items: center; gap: 10px; min-height: 64px; margin-top: 8px; padding: 10px 12px; border: 1px solid #dfe5ed; border-radius: 12px; background: #fff; cursor: pointer; }
+.bt-tool-confirmation:hover { border-color: #809bb4; }
+.bt-tool-confirmation:focus-within { outline: 2px solid #315981; outline-offset: 3px; }
+.bt-tool-confirmation input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.bt-tool-confirmation>span { pointer-events: none; }
+.bt-tool-confirmation-icon { display: grid; place-items: center; flex-shrink: 0; width: 26px; height: 26px; border: 1px solid #cbd5e1; border-radius: 50%; background: #fff; color: transparent; }
+.bt-tool-confirmation-text { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.bt-tool-confirmation small { color: #64748b; }
+.bt-tool-confirmation.selected { border-color: #7ab69a; background: #e8f6ee; color: #12643d; }
+.bt-tool-confirmation.selected small { color: #21734f; }
+.bt-tool-confirmation.selected .bt-tool-confirmation-icon { border-color: #248353; background: #248353; color: #fff; }
+.bt-tool-confirmation.disabled { opacity: .65; cursor: not-allowed; }
 .bt-settings-links { margin-top: 20px; flex-wrap: wrap; }
 .manufacturing-workspace .icon-button:hover { color: #315981; background: #eaf0f7; }
 @media(max-width:1200px) {
   .bt-area-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @media(max-width:760px) {
+  .bt-tool-stats { grid-template-columns: 1fr; }
   .bt-area-grid { grid-template-columns: 1fr; }
   .bt-section-heading { flex-direction: column; }
   .bt-step-heading { padding: 17px; flex-wrap: wrap; }

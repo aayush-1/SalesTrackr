@@ -31,7 +31,7 @@ from .manufacturing_drive import child_folder, relocate, require_private
 from .manufacturing_records import ManufacturingRecords
 from .storage import DriveBackend, digest, encode
 
-FILES = {
+PRE_TOOL_FILES = {
     "products": "products.json",
     "operations": "operations.json",
     "suppliers": "suppliers.json",
@@ -45,6 +45,7 @@ FILES = {
     "inventorySources": "inventory-sources.json",
     "stockMovements": "stock-movements.json",
 }
+FILES = {**PRE_TOOL_FILES, "tools": "tools.json"}
 RESERVED = {
     "datasets", "backups", "backupOperations", "restoreOperations", "cleanupOperations", "productFolders",
 }
@@ -284,7 +285,7 @@ def checked_data(data, *, directories_only=False):
                 raise ValueError("Duplicate supplier link.")
             group[supplier["id"]] = row["id"]
         for row in data["steps"].values():
-            Step.model_validate({key: row[key] for key in Step.model_fields})
+            Step.model_validate({key: row[key] for key in Step.model_fields if key in row})
             linked = row["id"] in data["products"][row["productId"]]["stepIds"]
             removed = row.get("removedAt")
             if removed:
@@ -347,6 +348,10 @@ def checked_data(data, *, directories_only=False):
         for key, record in data["manufacturingRecords"].items():
             if len(events[key]) != record["version"]:
                 raise ValueError("Incomplete activity history.")
+        from .manufacturing_tools import checked_tooling
+
+        if not directories_only:
+            checked_tooling(data)
         if set(data["sequences"]) - {"manufacturing-records"}:
             raise ValueError("Unknown number counter.")
         counter = data["sequences"].get("manufacturing-records", {"value": 0})
@@ -392,7 +397,7 @@ def archive(data, *, source, operation_id, actor, control):
     }
     manifest = {
         "format": "producttrackr-backup",
-        "version": 3,
+        "version": 4,
         "createdAt": now(),
         "source": source,
         "operationId": operation_id,
@@ -435,10 +440,11 @@ def read_archive(content):
                 raise ValueError("Unsafe or incomplete archive.")
             manifest = _json(archive_file.read("manifest.json"))
             version = manifest["version"]
-            if type(version) is not int or version not in (1, 2, 3):
+            if type(version) is not int or version not in (1, 2, 3, 4):
                 raise ValueError("Unsupported archive version.")
             names = {
-                **FILES, **(LEGACY_FILES if version < 3 else {}),
+                **(PRE_TOOL_FILES if version < 4 else FILES),
+                **(LEGACY_FILES if version < 3 else {}),
                 "settings": "workspace-settings.json",
             }
             if PRODUCT_FOLDERS_FILE in archive_file.namelist():
@@ -471,7 +477,12 @@ def read_archive(content):
                 # Legacy checksums cover legacy keys, before conversion to current entity names.
                 data = canonical_data(data)
             counts = canonical_counts(manifest["counts"]) if version < 3 else manifest["counts"]
-            if checked_data(data) != counts or raw_hash != manifest["dataHash"]:
+            if version < 4:
+                data["tools"] = {}
+            actual_counts = checked_data(data)
+            if version < 4:
+                actual_counts.pop("tools")
+            if actual_counts != counts or raw_hash != manifest["dataHash"]:
                 raise ValueError("Snapshot integrity mismatch.")
             return data, manifest
     except (

@@ -56,7 +56,7 @@ export function useManufacturingResource<T>(path: string | null, { keepPreviousD
   }, [path, version, keepPreviousData, meta, noteWorkspaceChange]);
   return state;
 }
-export function useManufacturingDirectory(kind: Directory | null, query = '') {
+export function useManufacturingDirectory(kind: Directory | 'tools' | null, query = '') {
   const { version, meta, noteWorkspaceChange } = useManufacturing();
   const [state, setState] = useState<{ items: Master[]; loading: boolean; error: string }>({ items: [], loading: !!kind, error: '' });
   useEffect(() => {

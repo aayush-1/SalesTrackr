@@ -178,6 +178,21 @@ to production until those migration checks are complete.
 
 ## Models, account machines, and parts sent
 
+ProductTrackr's **Tools inventory** registers each physical gauge, fixture, or other tool with a
+unique Tool ID, name, type, and specifications. Select optional tools on each product operation;
+new manufacturing records copy those requirements. Starting an operation issues its tools to the
+chosen supplier. The inventory shows total/available/issued counts and the supplier, product,
+operation, and job holding each tool, with type, location, and search filters.
+
+A tool cannot be issued to two operations at once. Completion or cancellation requires a pickup
+tick for every outstanding tool; changing suppliers requires handover ticks. These confirmations
+are retained in job history. Undoing a completion reverses the recorded pickup, marks its tools
+with the operation's supplier again, and requires fresh collection confirmations. Undo is blocked
+if another job already holds any required tool; its location is never overwritten.
+Tool IDs and types stay fixed, and issued tools cannot be edited until collected. Recovery archives
+use ProductTrackr format v4 to include tools and locations; v1-v3 archives still restore with an empty
+tool inventory. A restored location is a historical snapshot, so reconcile it with physical stock.
+
 Manage **Models** in SalesTrackr. An account can have multiple named machines of the same model;
 serial number and manufacturing year are optional. Products fit one or more models, or **Common**
 for every model. An empty model selection means Common.

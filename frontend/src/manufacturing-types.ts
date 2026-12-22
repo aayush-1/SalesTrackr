@@ -19,6 +19,7 @@ export interface CompanyContact extends ManufacturingEntity {
 }
 export interface ProductOperation {
   id: string; version: number; productId: string; operationId: string; instructions: string;
+  toolIds?: string[];
   primaryAssignmentId: string | null;
   removedAt?: string;
 }
@@ -26,7 +27,19 @@ export interface SupplierAssignment {
   id: string; version: number; productId: string; stepId: string; supplierId: string;
   contactId: string | null; notes: string;
 }
-export type Master = Product | Operation | Supplier | CompanyContact;
+export type ToolCategory = 'gauge' | 'fixture' | 'other';
+export interface ToolSnapshot { id: string; name: string; code: string; category: ToolCategory; specifications: string }
+export interface ManufacturingTool extends ManufacturingEntity, ToolSnapshot {
+  checkout: {
+    recordId: string; recordNumber: string; stepId: string; productId: string; productName: string;
+    operationName: string; supplierId: string; supplierName: string; assignedOn: string;
+  } | null;
+}
+export interface ToolInventory extends ManufacturingMeta {
+  items: ManufacturingTool[]; total: number;
+  counts: { total: number; available: number; withVendor: number; gauge: number; fixture: number; other: number };
+}
+export type Master = Product | Operation | Supplier | CompanyContact | ManufacturingTool;
 export interface ManufacturingPage extends ManufacturingMeta { items: Master[]; total: number }
 export interface ManufacturingDetail extends ManufacturingMeta {
   entity: Master; products: Product[]; operations: Operation[]; suppliers: Supplier[];
@@ -42,11 +55,13 @@ export interface WorkAssignment {
 }
 export interface CopiedOperation {
   sourceStepId: string; operationId: string; name: string; instructions: string;
+  tooling?: ToolSnapshot[];
 }
 export interface ManufacturingWorkStep extends CopiedOperation {
   id: string; status: ManufacturingRecordStatus | 'pending'; assignment: WorkAssignment | null;
   startedOn: string | null; assignedOn: string | null; completedOn: string | null;
   assignmentNote: string; completionNote: string;
+  returnedToolIds?: string[];
 }
 export interface ManufacturingRecordSummary {
   id: string; version: number; number: string; productId: string; productName: string; productPartNumber: string;
@@ -82,6 +97,7 @@ export interface ManufacturingRecordEvent {
   note?: string; reason?: string; assignment?: WorkAssignment; previousAssignment?: WorkAssignment;
   previousCompletedOn?: string;
   quantity?: number; previousQuantity?: number | null;
+  tooling?: ToolSnapshot[]; collectedToolIds?: string[]; transferredToolIds?: string[];
 }
 export interface ManufacturingRecordHistory extends ManufacturingMeta { items: ManufacturingRecordEvent[]; total: number }
 

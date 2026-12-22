@@ -65,6 +65,13 @@ class Contact(Model):
 class Step(Model):
     operationId: Identifier
     instructions: Text = ""
+    toolIds: list[Identifier] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def distinct_tools(self):
+        if len(set(self.toolIds)) != len(self.toolIds):
+            raise ValueError("Choose each physical tool only once.")
+        return self
 
 
 class Assignment(Model):

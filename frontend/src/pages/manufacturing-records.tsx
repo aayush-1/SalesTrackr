@@ -10,6 +10,7 @@ import type {
   ManufacturingRecordSummary, ManufacturingRecordView, ManufacturingWorkStep, Product, WorkAssignment,
 } from '../manufacturing-types';
 import { AssignmentEditor } from './manufacturing-assignment';
+import { ToolList } from './manufacturing-tools';
 
 const labels: Record<ManufacturingRecordView | 'pending', string> = {
   active: 'Work in process', all: 'All records', ready: 'Awaiting assignment',
@@ -142,7 +143,7 @@ export function NewManufacturingRecordPage() {
           <button type="button" className="icon-button" aria-label="Reload process preview" disabled={locked} onClick={refresh}><RefreshCw size={17} /></button></div>
         <ol className="bt-route-preview">{source.process.operations.map((step, index) => <li key={step.sourceStepId}>
           <span className="bt-step-number">{String(index + 1).padStart(2, '0')}</span><div><strong>{step.name}</strong>
-            {step.instructions && <p>{step.instructions}</p>}<small>Currently linked: {source.suggestions[step.sourceStepId]?.join(', ') || 'No suppliers yet'}</small></div>
+            {step.instructions && <p>{step.instructions}</p>}<ToolList tools={step.tooling || []} /><small>Currently linked: {source.suggestions[step.sourceStepId]?.join(', ') || 'No suppliers yet'}</small></div>
         </li>)}</ol>
         <p className="muted bt-record-explanation">Operations and instructions are copied and will not change with the Product process. New supplier choices follow its current linked suppliers. Creating this record does not start work or notify anyone.</p>
       </> : <p className="muted bt-record-explanation">Select a product to review its ordered operations before creating this job.</p>}
@@ -176,6 +177,10 @@ function RecordActionForm({ detail, action, undoStep, onClose, onSaved }: {
   const [contactId, setContact] = useState(supplierId && action === 'reassign' ? current?.assignment?.contact?.id || '' : '');
   const [occurredOn, setDate] = useState(detail.today), [note, setNote] = useState(''), [reason, setReason] = useState('');
   const [quantity, setQuantity] = useState(record.quantity?.toString() || '');
+  const [confirmedToolIds, setConfirmedToolIds] = useState<string[]>([]);
+  const tooling = current?.tooling || [];
+  const outstandingTools = current?.assignment ? tooling.filter(tool => !current.returnedToolIds?.includes(tool.id)) : [];
+  const confirmationTools = action === 'complete' || action === 'reassign' || action === 'cancel' ? outstandingTools : [];
   const supplier = detail.eligibleSuppliers.find(p => p.supplier.id === supplierId)?.supplier;
   const contacts = useManufacturingDirectory(isAssignment && supplier?.type === 'company' ? 'contacts' : null, `&supplierId=${supplierId}`);
   const save = useManufacturingSave({ refreshOnSave: false });
@@ -185,8 +190,9 @@ function RecordActionForm({ detail, action, undoStep, onClose, onSaved }: {
   const minimum = action === 'assign' ? previousCompletion : current?.assignedOn;
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); const form = event.currentTarget; form.dataset.dirty = 'true';
-    const data = action === 'quantity' ? { reason, quantity: Number(quantity) } : action === 'cancel' ? { reason } : action === 'undo' ? { reason, stepId: undoStep!.id }
-      : { stepId: current!.id, occurredOn, note, ...(isAssignment ? { supplierId, contactId: contactId || null } : {}), ...(needsReason ? { reason } : {}) };
+    const data = action === 'quantity' ? { reason, quantity: Number(quantity) } : action === 'cancel' ? { reason, collectedToolIds: confirmedToolIds } : action === 'undo' ? { reason, stepId: undoStep!.id }
+      : { stepId: current!.id, occurredOn, note, ...(isAssignment ? { supplierId, contactId: contactId || null } : {}), ...(needsReason ? { reason } : {}),
+        ...(action === 'complete' ? { collectedToolIds: confirmedToolIds } : action === 'reassign' ? { transferredToolIds: confirmedToolIds } : {}) };
     const result = save.unconfirmed ? await save.retry() : await save.save(`/records/${record.id}/${action}`, data, record.version, record.id);
     if (result) { markFormSaved(form); onSaved(); }
   };
@@ -196,6 +202,8 @@ function RecordActionForm({ detail, action, undoStep, onClose, onSaved }: {
       {(save.error || contacts.error) && <Alert>{save.error || contacts.error}</Alert>}
       {action === 'cancel' && <Alert tone="warning">This job will stop. Its completed work and history stay available, but the record cannot be advanced again.</Alert>}
       {action === 'undo' && <Alert tone="warning">Reopen only this last completed operation with its recorded supplier. The earlier completion stays in history.</Alert>}
+      {action === 'undo' && !!undoStep?.tooling?.length && <p className="muted">Undo also reverses the recorded tool pickup. Tools will be marked with this supplier again, and you must confirm collection before completing the operation. Undo is blocked if another job already holds a tool.</p>}
+      {action === 'assign' && !!tooling.length && <><Alert tone="warning">Starting this operation issues the following tools to the selected supplier. Continue only after handing them over. A tool already issued elsewhere cannot be used.</Alert><ToolList tools={tooling} /></>}
       <div className="form-grid">{isAssignment && <>
         <Field label="Responsible supplier" wide hint={detail.removedSourceStep ? 'Supplier choices retained for this removed operation can be selected.' : 'Only suppliers currently linked to this source Product operation can be selected.'}>
           <select required disabled={locked} value={supplierId} onChange={event => { setSupplier(event.target.value); setContact(''); }}>
@@ -214,7 +222,21 @@ function RecordActionForm({ detail, action, undoStep, onClose, onSaved }: {
         </>}
         {needsReason && <Field label="Reason" wide><textarea required rows={3} maxLength={10000} value={reason} disabled={locked} onChange={e => setReason(e.target.value)} /></Field>}
       </div>
-      <div className="form-actions"><SaveButton busy={save.busy} disabled={!save.unconfirmed && (isAssignment && (!supplierId || contacts.loading || !!contacts.error))}>
+      {!!confirmationTools.length && <fieldset className="bt-tool-confirmations"><legend>{action === 'reassign' ? 'Tool handover confirmation' : 'Tool pickup confirmation'}</legend>
+        <p className="muted">{action === 'reassign' ? 'Confirm each tool has been handed over to the newly selected supplier.' : 'Confirm every tool has been collected from the shop and is back in-house.'}</p>
+        {confirmationTools.map(tool => {
+          const confirmed = confirmedToolIds.includes(tool.id);
+          return <label key={tool.id} className={`bt-tool-confirmation${confirmed ? ' selected' : ''}${locked ? ' disabled' : ''}`}>
+            <input type="checkbox" required aria-label={`${action === 'reassign' ? 'Handed over' : 'Collected'} ${tool.code} · ${tool.name}`} checked={confirmed} disabled={locked}
+              onChange={event => setConfirmedToolIds(ids => event.target.checked ? [...ids, tool.id] : ids.filter(id => id !== tool.id))} />
+            <span className="bt-tool-confirmation-icon" aria-hidden="true"><Check size={16} /></span>
+            <span className="bt-tool-confirmation-text"><strong>{tool.code} · {tool.name}</strong>
+              {confirmed && <small>{action === 'reassign' ? 'Handover confirmed' : 'Collected and back in-house'}</small>}
+            </span>
+          </label>;
+        })}
+      </fieldset>}
+      <div className="form-actions"><SaveButton busy={save.busy} disabled={!save.unconfirmed && ((isAssignment && (!supplierId || contacts.loading || !!contacts.error)) || confirmedToolIds.length !== confirmationTools.length)}>
         {save.unconfirmed ? 'Retry same save' : actionLabels[action]}
       </SaveButton></div>
     </TrackedForm>
@@ -255,7 +277,8 @@ function RecordDetailContent({ detail, error, refreshing }: { detail: Manufactur
   const [dialog, setDialog] = useState<{ action: ManufacturingRecordAction; detail: ManufacturingRecordDetail; undoStep: ManufacturingWorkStep | null } | null>(null);
   const [addingSupplier, setAddingSupplier] = useState(false);
   const current = record.currentIndex === null ? null : record.operations[record.currentIndex];
-  const undoIndex = record.status === 'completed' ? record.operations.length - 1 : record.status === 'ready' && record.currentIndex! > 0 ? record.currentIndex! - 1 : null;
+  const undoIndex = record.status === 'completed' ? record.operations.length - 1 : record.status === 'ready' && record.currentIndex! > 0 ? record.currentIndex! - 1
+    : record.status === 'in_progress' && current?.returnedToolIds?.length ? record.currentIndex : null;
   const undoStep = undoIndex === null ? null : record.operations[undoIndex];
   const open = (action: ManufacturingRecordAction) => setDialog({ action, detail, undoStep });
   return <>
@@ -276,6 +299,7 @@ function RecordDetailContent({ detail, error, refreshing }: { detail: Manufactur
             <span className="bt-work-marker">{step.status === 'completed' ? <Check size={17} /> : step.status === 'pending' ? <Lock size={14} /> : index + 1}</span>
             <div><div className="bt-work-step-title"><h3>{step.name}</h3><Status status={step.status} /></div>
               {step.instructions && <p className="bt-text">{step.instructions}</p>}
+              <ToolList tools={step.tooling || []} returned={step.returnedToolIds} />
               {step.assignment && <><Responsibility assignment={step.assignment} /><p className="bt-work-step-dates">Started {workDate(step.startedOn)}
                 {step.assignedOn !== step.startedOn && ` · Current assignment ${workDate(step.assignedOn)}`}{step.completedOn && ` · Completed ${workDate(step.completedOn)}`}</p></>}
               {step.assignmentNote && <p className="bt-text">Assignment note: {step.assignmentNote}</p>}
@@ -302,7 +326,7 @@ function RecordDetailContent({ detail, error, refreshing }: { detail: Manufactur
         </section>
         {(record.active || record.status === 'completed') && <section className="panel bt-record-corrections"><h3>Corrections & exceptions</h3>
           <button className="button full" disabled={refreshing} onClick={() => open('quantity')}>Correct quantity</button>
-          {record.completedCount > 0 && <><button className="button full" disabled={refreshing || !undoStep} onClick={() => open('undo')}>Undo last completion</button>
+          {(record.completedCount > 0 || undoStep) && <><button className="button full" disabled={refreshing || !undoStep} onClick={() => open('undo')}>Undo last completion</button>
             {!undoStep && <p className="muted">The next operation has started, so earlier completions are locked.</p>}</>}
           {record.active && <button className="button danger full" disabled={refreshing} onClick={() => open('cancel')}>Cancel record</button>}
           <p className="muted">A reason is required. Earlier activity remains in history.</p>
