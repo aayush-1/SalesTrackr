@@ -446,11 +446,12 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                     raise Problem("Record not found.", 404, "not_found")
             return {"writeId": uuid4().hex, "entityId": body.entityId or repo.backend.allocate()}
 
-    def account_page(search, city, state, offset, limit):
+    def account_page(search, city, state, country, offset, limit):
         if indexed:
-            return repo.query_accounts(search, offset, limit, city=city, state=state)
+            return repo.query_accounts(search, offset, limit, city=city, state=state, country=country)
         rows = sorted(
-            (r for r in repo.list("account") if account_filters_match(r["data"], search, city, state)),
+            (r for r in repo.list("account")
+             if account_filters_match(r["data"], search, city, state, country)),
             key=lambda r: (r["data"]["name"].casefold(), r["entityId"]),
         )
         return {"items": rows[offset:offset + limit], "total": len(rows)}
@@ -458,11 +459,12 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     @app.get("/api/accounts")
     def accounts(
         search: str = "", city: str = "", state: str = "",
+        country: str = Query("", max_length=200),
         offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200),
     ):
         with repo.lock:
             repo.sync()
-            return {**account_page(search, city, state, offset, limit), **metadata()}
+            return {**account_page(search, city, state, country, offset, limit), **metadata()}
 
     @app.get("/api/accounts/cities")
     def saved_account_cities(
@@ -477,7 +479,9 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
             return {"cities": cities, **metadata()}
 
     @app.get("/api/accounts/pdf")
-    def accounts_report(search: str = "", city: str = "", state: str = ""):
+    def accounts_report(
+        search: str = "", city: str = "", state: str = "", country: str = Query("", max_length=200),
+    ):
         from .parts_pdf import MAX_REPORT_ROWS, accounts_pdf
 
         with repo.lock:
@@ -490,7 +494,7 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                     "Accounts or contacts may be incomplete. Resolve conflicts and refresh before exporting.",
                     409, "report_incomplete",
                 )
-            result = account_page(search, city, state, 0, MAX_REPORT_ROWS + 1)
+            result = account_page(search, city, state, country, 0, MAX_REPORT_ROWS + 1)
             if result["total"] > MAX_REPORT_ROWS:
                 raise Problem("Too many accounts for one PDF. Narrow the filters.", 413, "report_size")
             contacts = (
@@ -502,7 +506,8 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                     contacts.setdefault(contact["data"]["accountId"], []).append(contact)
             content = accounts_pdf(
                 [f"Company search: {search.strip() or 'All companies'}",
-                 f"City: {city.strip() or 'All cities'}", f"State: {state.strip() or 'All states'}"],
+                 f"City: {city.strip() or 'All cities'}", f"State: {state.strip() or 'All states'}",
+                 f"Country: {country.strip() or 'All countries'}"],
                 result["items"], contacts,
             )
             if indexed:

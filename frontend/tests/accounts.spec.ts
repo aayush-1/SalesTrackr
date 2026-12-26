@@ -187,7 +187,7 @@ test('city dropdown supports selection, keyboard navigation and custom entry wit
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test('city and state filters reset pagination and PDF exports every matching page', async ({ page, request }) => {
+test('city, state and country filters reset pagination and PDF exports every matching page', async ({ page, request }) => {
   test.setTimeout(90000);
   const prefix = `Directory ${randomUUID().slice(0, 8)}`;
   for (let index = 0; index < 26; index++) {
@@ -198,27 +198,34 @@ test('city and state filters reset pagination and PDF exports every matching pag
   }
   await createAccount(request, { name: `${prefix} Mumbai`, city: 'Mumbai', state: 'Maharashtra' });
   await createAccount(request, { name: `${prefix} other state`, city: 'Pune', state: 'Karnataka' });
+  await createAccount(request, { name: `${prefix} Canada`, city: 'Pune', state: 'Maharashtra', country: 'Canada' });
   await page.goto('/accounts');
   const table = page.getByRole('table', { name: 'Accounts', exact: true });
   await page.getByLabel('Search accounts', { exact: true }).fill(prefix);
-  await expect(page.locator('.pagination')).toContainText('28 accounts');
+  await expect(page.locator('.pagination')).toContainText('29 accounts');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(table.locator('tbody tr')).toHaveCount(4);
+  await expect(table.locator('tbody tr')).toHaveCount(5);
   await page.getByLabel('City', { exact: true }).fill('pune');
   await expect(page.getByRole('button', { name: 'Previous', exact: true })).toBeDisabled();
-  await expect(page.locator('.pagination')).toContainText('27 accounts');
+  await expect(page.locator('.pagination')).toContainText('28 accounts');
   await page.getByLabel('State', { exact: true }).fill('MAHARASHTRA');
+  await expect(page.locator('.pagination')).toContainText('27 accounts');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(table.locator('tbody tr')).toHaveCount(3);
+  await page.getByLabel('Country', { exact: true }).fill(' india ');
+  await expect(page.getByRole('button', { name: 'Previous', exact: true })).toBeDisabled();
   await expect(page.locator('.pagination')).toContainText('26 accounts');
   await expect(table.locator('tbody tr')).toHaveCount(24);
   await expect(table).not.toContainText(`${prefix} Mumbai`);
   await expect(table).not.toContainText(`${prefix} other state`);
+  await expect(table).not.toContainText(`${prefix} Canada`);
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(table.locator('tbody tr')).toHaveCount(2);
   const requested = page.waitForRequest(request => new URL(request.url()).pathname === '/api/accounts/pdf');
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Create PDF', exact: true }).click();
   const url = new URL((await requested).url());
-  expect(Object.fromEntries(url.searchParams)).toEqual({ search: prefix, city: 'pune', state: 'MAHARASHTRA' });
+  expect(Object.fromEntries(url.searchParams)).toEqual({ search: prefix, city: 'pune', state: 'MAHARASHTRA', country: ' india ' });
   const download = await downloading;
   expect(download.suggestedFilename()).toBe('accounts.pdf');
   const file = test.info().outputPath('accounts.pdf');
@@ -230,10 +237,11 @@ test('city and state filters reset pagination and PDF exports every matching pag
   await expect(page.getByRole('button', { name: 'Create PDF', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: test.info().outputPath('accounts-mobile.png'), fullPage: true });
-  await page.getByLabel('City', { exact: true }).fill('Unknown');
+  await page.getByLabel('Country', { exact: true }).fill('Unknown');
   await expect(page.getByText('No accounts found', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
   await expect(page.getByLabel('City', { exact: true })).toHaveValue('');
   await expect(page.getByLabel('State', { exact: true })).toHaveValue('');
+  await expect(page.getByLabel('Country', { exact: true })).toHaveValue('');
   await expect(page.getByLabel('Search accounts', { exact: true })).toHaveValue('');
 });

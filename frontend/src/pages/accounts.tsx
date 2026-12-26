@@ -88,8 +88,9 @@ export function Accounts() {
   const [search, setSearch] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
+  const [country, setCountry] = useState('');
   const [offset, setOffset] = useState(0);
-  const filters = new URLSearchParams({ search, city, state });
+  const filters = new URLSearchParams({ search, city, state, country });
   const { data, loading, error } = useResource<Page<Account>>(`/accounts?${filters}&offset=${offset}&limit=24`);
   const pdf = usePdfDownload(`/accounts/pdf?${filters}`, 'accounts.pdf');
   return <><PageHeader eyebrow="CUSTOMER RELATIONSHIPS" title="Your accounts." description="Create a customer once. Keep every contact and enquiry connected."
@@ -99,8 +100,9 @@ export function Accounts() {
       <Field label="Search accounts"><input placeholder="Search company names..." value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} /></Field>
       <Field label="City"><input placeholder="Filter by city..." maxLength={200} value={city} onChange={e => { setCity(e.target.value); setOffset(0); }} /></Field>
       <Field label="State"><input placeholder="Filter by state..." maxLength={200} value={state} onChange={e => { setState(e.target.value); setOffset(0); }} /></Field>
-    </div></fieldset><div className="table-caption"><small>Filter by city, state, or both. PDF includes all matching accounts and their contacts, across every page.</small>
-      {(search || city || state) && <button className="text-button" disabled={pdf.busy} onClick={() => { setSearch(''); setCity(''); setState(''); setOffset(0); }}>Clear filters</button>}</div></section>
+      <Field label="Country"><input placeholder="Filter by country..." maxLength={200} value={country} onChange={e => { setCountry(e.target.value); setOffset(0); }} /></Field>
+    </div></fieldset><div className="table-caption"><small>Filter by city, state, country, or any combination. PDF includes all matching accounts and their contacts, across every page.</small>
+      {(search || city || state || country) && <button className="text-button" disabled={pdf.busy} onClick={() => { setSearch(''); setCity(''); setState(''); setCountry(''); setOffset(0); }}>Clear filters</button>}</div></section>
     {(error || pdf.error) && <Alert>{error || pdf.error}</Alert>}{loading && <Loading />}{data && <><Completeness meta={data} />
       {!!data.items.length && <section className="panel"><div className="table-scroll"><table aria-label="Accounts" className="account-list"><thead><tr>
         <th>Company</th><th>Location / address</th><th>GST / tax reference</th><th><span className="sr-only">Open account</span></th>
