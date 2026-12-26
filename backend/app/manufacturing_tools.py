@@ -6,7 +6,7 @@ from pydantic import Field
 from .domain import Identifier, Model, Name, Problem, Text
 from .manufacturing_domain import Command
 
-ToolCategory = Literal["gauge", "fixture", "other"]
+ToolCategory = Literal["gauge", "fixture", "die", "other"]
 
 
 class Tool(Model):
@@ -40,7 +40,7 @@ class ManufacturingTools:
             counts = {"total": len(rows), "withVendor": sum(bool(row.get("checkout")) for row in rows)}
             counts["available"] = counts["total"] - counts["withVendor"]
             counts.update({kind: sum(row["category"] == kind for row in rows)
-                           for kind in ("gauge", "fixture", "other")})
+                           for kind in ("gauge", "fixture", "die", "other")})
             term = search.strip().casefold()
             matches = sorted([
                 row for row in rows

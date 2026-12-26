@@ -6,7 +6,7 @@ import { Alert, Empty, Field, Loading, markFormSaved, Modal, PageHeader, SaveBut
 import { useManufacturing, useManufacturingResource, useManufacturingSave } from '../manufacturing-api';
 import type { ManufacturingTool, ToolCategory, ToolInventory, ToolSnapshot } from '../manufacturing-types';
 
-export const toolCategories: Record<ToolCategory, string> = { gauge: 'Gauge', fixture: 'Fixture', other: 'Other' };
+export const toolCategories: Record<ToolCategory, string> = { gauge: 'Gauge', fixture: 'Fixture', die: 'Die', other: 'Other' };
 
 export function ToolList({ tools, returned = [] }: { tools: ToolSnapshot[]; returned?: string[] }) {
   if (!tools.length) return null;
@@ -35,7 +35,7 @@ function ToolEditor({ tool, onClose }: { tool?: ManufacturingTool; onClose: () =
     <TrackedForm onSubmit={submit}>{save.error && <Alert>{save.error}</Alert>}
       <div className="form-grid">
         <Field label="Tool ID" hint={tool ? 'The ID stays fixed to protect tracking history.' : 'Unique across the inventory. Register each physical item separately.'}>
-          <input required maxLength={200} value={code} disabled={!!tool || locked} placeholder="e.g. GA-001 or FX-012" onChange={event => setCode(event.target.value)} />
+          <input required maxLength={200} value={code} disabled={!!tool || locked} placeholder="e.g. GA-001, FX-012 or DI-003" onChange={event => setCode(event.target.value)} />
         </Field>
         <Field label="Type"><select value={category} disabled={!!tool || locked} onChange={event => setCategory(event.target.value as ToolCategory)}>
           {Object.entries(toolCategories).map(([key, title]) => <option key={key} value={key}>{title}</option>)}
@@ -59,7 +59,7 @@ export function ToolsInventoryPage() {
   const resource = useManufacturingResource<ToolInventory>(`/tools?${query}`);
   const counts = resource.data?.counts;
   return <>
-    <PageHeader eyebrow="PRODUCTTRACKR / TOOLS" title="Tools inventory" description="Gauges, fixtures, and other tools. Know what you own, what is available, and which supplier has each item."
+    <PageHeader eyebrow="PRODUCTTRACKR / TOOLS" title="Tools inventory" description="Gauges, fixtures, dies, and other tools. Know what you own, what is available, and which supplier has each item."
       action={<button className="button primary" onClick={() => setEditor({})}><Plus size={16} />New tool</button>} />
     <div className="stats bt-tool-stats">{[
       ['Total tools', counts?.total], ['Available in-house', counts?.available], ['With suppliers', counts?.withVendor],
@@ -85,7 +85,7 @@ export function ToolsInventoryPage() {
         <td>{tool.checkout ? <><Link to={`/manufacturing/products/${tool.checkout.productId}`}>{tool.checkout.productName}</Link><span className="cell-sub">{tool.checkout.operationName}</span></> : '—'}</td>
         <td>{tool.checkout ? <><Link to={`/manufacturing/records/${tool.checkout.recordId}`}>{tool.checkout.recordNumber}</Link><span className="cell-sub">Issued {tool.checkout.assignedOn}</span></> : '—'}</td>
         <td><button className="icon-button" aria-label={`Edit tool ${tool.code}`} title={tool.checkout ? 'Collect the tool before editing.' : 'Edit tool'} disabled={!!tool.checkout} onClick={() => setEditor({ tool })}><Edit3 size={16} /></button></td>
-      </tr>)}</tbody></table></div> : <Empty title={search || category || location ? 'No tools match' : 'No tools yet'} text={search || category || location ? 'Try another search or filter.' : 'Register each physical gauge, fixture, or other tool with its own ID, then select it on a product operation.'} />)}
+      </tr>)}</tbody></table></div> : <Empty title={search || category || location ? 'No tools match' : 'No tools yet'} text={search || category || location ? 'Try another search or filter.' : 'Register each physical gauge, fixture, die, or other tool with its own ID, then select it on a product operation.'} />)}
       {resource.data && <div className="bt-pagination"><span>{resource.data.total} tools in this view</span><div>
         <button className="icon-button" aria-label="Previous tools page" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 50))}><ChevronLeft size={17} /></button>
         <button className="icon-button" aria-label="Next tools page" disabled={offset + 50 >= resource.data.total} onClick={() => setOffset(offset + 50)}><ChevronRight size={17} /></button>

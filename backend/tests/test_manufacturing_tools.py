@@ -36,7 +36,7 @@ def tool(client, code, category="gauge"):
 def tooling_process(app):
     client, settings = app
     tools = [tool(client, "G-001"), tool(client, "G-002"), tool(client, "F-001", "fixture"),
-             tool(client, "T-001", "other")]
+             tool(client, "D-001", "die"), tool(client, "T-001", "other")]
     product = create(client, "products", name="Tooling gear", partNumber="GEAR-T")
     operation = create(client, "operations", name="Finish machining")
     source = step(client, product, operation)
@@ -58,11 +58,13 @@ def test_inventory_ids_filters_and_edits(tooling_process):
     client, _, _, tools, _ = tooling_process
     view = inventory(client)
     assert view["counts"] == {
-        "total": 4, "available": 4, "withVendor": 0, "gauge": 2, "fixture": 1, "other": 1,
+        "total": 5, "available": 5, "withVendor": 0, "gauge": 2, "fixture": 1, "die": 1, "other": 1,
     }
     assert inventory(client, category="gauge", limit=1, offset=1)["total"] == 2
     assert inventory(client, category="fixture")["items"][0]["code"] == "F-001"
-    assert inventory(client, search="25 mm")["total"] == 4
+    assert inventory(client, category="die")["items"] == [tools[3]]
+    assert inventory(client, category="die", location="available", search="D-001")["total"] == 1
+    assert inventory(client, search="25 mm")["total"] == len(tools)
     duplicate, _ = command(client, "/tools", {"code": "g-001", "name": "Duplicate", "category": "other"})
     assert duplicate.status_code == 409
     invalid, _ = command(client, "/tools", {"code": "X", "name": "Bad", "category": "untracked"})
@@ -108,8 +110,11 @@ def test_issue_handover_pickup_and_undo_reset_tool_custody(tooling_process):
     assert issued.status_code == 200
     current = record(client, current["id"])["record"]
     held = inventory(client)
-    assert held["counts"]["withVendor"] == 4
-    assert inventory(client, search="Tooling shop A", location="vendor")["total"] == 4
+    assert held["counts"]["withVendor"] == len(tools)
+    assert inventory(client, search="Tooling shop A", location="vendor")["total"] == len(tools)
+    assert inventory(client, category="die", location="vendor")["items"][0]["checkout"][
+        "recordId"
+    ] == current["id"]
     assert all(row["checkout"]["recordId"] == current["id"] for row in held["items"])
     assert command(client, f"/records/{current['id']}/assign", {}, body=sent)[0].status_code == 200
     assert inventory(client) == held
@@ -129,14 +134,14 @@ def test_issue_handover_pickup_and_undo_reset_tool_custody(tooling_process):
         assert inventory(client) == held
     current = apply(client, current, "reassign", supplierId=vendors[1]["id"],
                     reason="Move shops", transferredToolIds=ids)
-    assert inventory(client, search="Tooling shop B")["total"] == 4
+    assert inventory(client, search="Tooling shop B")["total"] == len(tools)
     done, completion = transition(client, current, "complete", collectedToolIds=ids)
     assert done.status_code == 200
     current = record(client, current["id"])["record"]
     assert current["status"] == "completed"
     assert set(current["operations"][0]["returnedToolIds"]) == set(ids)
     returned = inventory(client)
-    assert returned["counts"]["available"] == 4
+    assert returned["counts"]["available"] == len(tools)
     assert command(client, f"/records/{current['id']}/complete", {}, body=completion)[0].status_code == 200
     assert inventory(client) == returned
     undone, undo_body = transition(
@@ -164,7 +169,7 @@ def test_issue_handover_pickup_and_undo_reset_tool_custody(tooling_process):
     second = apply(client, second, "assign", supplierId=vendors[0]["id"])
     second = apply(client, second, "cancel", reason="Stop job and recover tools", collectedToolIds=ids)
     assert second["status"] == "cancelled"
-    assert inventory(client)["counts"]["available"] == 4
+    assert inventory(client)["counts"]["available"] == len(tools)
     events = client.get(f"/api/manufacturing/records/{current['id']}/history").json()["items"]
     assert any(event.get("collectedToolIds") == ids for event in events)
     assert sum(event["action"] == "undo" for event in events) == 1
