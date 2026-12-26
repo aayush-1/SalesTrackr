@@ -841,15 +841,19 @@ class FirestoreRepository:
             item["revision"] = self._revision(item["revision"]["id"])
         return result
 
-    def query_accounts(self, search="", offset=0, limit=100, city="", state=""):
-        search, city, state = search.strip(), city.strip(), state.strip()
+    def query_accounts(self, search="", offset=0, limit=100, city="", state="", country=""):
+        search, city, state, country = search.strip(), city.strip(), state.strip(), country.strip()
         query = self._entities("account")
         if search:
             query = filtered(query, "nameSearchChars", "array_contains", search.casefold()[0])
-        if search or city or state:
+        if search or city or state or country:
             rows = [s.to_dict() for s in query.stream()]
+            if country:
+                for row in rows:
+                    if "country" not in row:
+                        row["country"] = self._revision(row["heads"][0])["data"].get("country", "")
             rows = sorted(
-                (row for row in rows if account_filters_match(row, search, city, state)),
+                (row for row in rows if account_filters_match(row, search, city, state, country)),
                 key=lambda row: (row["nameSort"], row["entityId"]),
             )
             total, selected = len(rows), rows[offset:offset + limit]

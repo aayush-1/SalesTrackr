@@ -24,10 +24,10 @@ def account_name_key(name):
     return "".join(character for character in folded if character.isalnum()) or folded.strip()
 
 
-def account_filters_match(data, search="", city="", state=""):
+def account_filters_match(data, search="", city="", state="", country=""):
     return all(
         term.strip().casefold() in data.get(field, "").casefold()
-        for field, term in (("name", search), ("city", city), ("state", state))
+        for field, term in (("name", search), ("city", city), ("state", state), ("country", country))
     )
 
 

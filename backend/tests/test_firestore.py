@@ -88,6 +88,30 @@ def test_city_suggestions_read_country_from_older_account_projections():
     repo._revision.assert_called_once_with("old-projection")
 
 
+@pytest.mark.parametrize("country,expected", [
+    (" CANADA ", ["legacy"]), ("india", ["current"]), ("Unknown", []),
+])
+def test_country_filter_reads_older_account_projections_without_assigning_missing_countries(
+    country, expected,
+):
+    repo = Mock(spec=FirestoreRepository)
+    rows = [
+        {"entityId": "current", "heads": ["current"], "nameSort": "alpha", "country": "India"},
+        {"entityId": "legacy", "heads": ["legacy"], "nameSort": "beta"},
+        {"entityId": "unknown", "heads": ["unknown"], "nameSort": "gamma"},
+    ]
+    revisions = {
+        "current": {"entityId": "current", "data": {"country": "India"}},
+        "legacy": {"entityId": "legacy", "data": {"country": "Canada"}},
+        "unknown": {"entityId": "unknown", "data": {}},
+    }
+    repo._entities.return_value.stream.return_value = [Mock(to_dict=Mock(return_value=row)) for row in rows]
+    repo._revision.side_effect = revisions.__getitem__
+    result = FirestoreRepository.query_accounts(repo, country=country)
+    assert result["total"] == len(expected)
+    assert [row["entityId"] for row in result["items"]] == expected
+
+
 def test_firestore_account_location_filters_and_pdf_use_current_projection(client, repo):
     for name, city, state in (
         ("Alpha", "Pune", "Maharashtra"), ("Beta", "Pune", "Maharashtra"),
@@ -95,15 +119,23 @@ def test_firestore_account_location_filters_and_pdf_use_current_projection(clien
     ):
         response, _ = write(client, repo, "account", {"name": name, "city": city, "state": state})
         assert response.status_code == 200, response.text
+    response, _ = write(client, repo, "account", {
+        "name": "Canada", "city": "Pune", "state": "Maharashtra", "country": "Canada",
+    })
+    assert response.status_code == 200, response.text
     legacy = account(repo, "Legacy")
     assert client.get(f"/api/entities/account/{legacy['entityId']}").status_code == 200
-    filters = {"search": " a ", "city": " PUNE ", "state": "maha"}
+    filters = {"search": " a ", "city": " PUNE ", "state": "maha", "country": " INDIA "}
     result = client.get("/api/accounts", params={**filters, "offset": 1, "limit": 1}).json()
     assert result["total"] == 2
     assert result["items"][0]["data"]["name"] == "Beta"
     beta = result["items"][0]
-    assert client.get("/api/accounts", params={"city": "Pune"}).json()["total"] == 3
-    assert client.get("/api/accounts", params={"state": "maha"}).json()["total"] == 3
+    assert client.get("/api/accounts", params={"city": "Pune"}).json()["total"] == 4
+    assert client.get("/api/accounts", params={"state": "maha"}).json()["total"] == 4
+    assert client.get("/api/accounts", params={"country": "india"}).json()["total"] == 4
+    assert client.get("/api/accounts", params={"country": " CANADA "}).json()["total"] == 1
+    assert client.get("/api/accounts", params={"country": " "}).json()["total"] == 6
+    assert client.get("/api/accounts", params={"country": "Unknown"}).json()["total"] == 0
     write(client, repo, "contact", {
         "accountId": beta["entityId"], "name": "Report contact",
         "email": "report@example.test", "phone": "0000000000",
@@ -113,9 +145,11 @@ def test_firestore_account_location_filters_and_pdf_use_current_projection(clien
     text = "\n".join(page.extract_text() for page in PdfReader(io.BytesIO(response.content)).pages)
     for value in (
         "Alpha", "Beta", "Pune, Maharashtra", "Report contact", "report@example.test", "0000000000",
+        "Country: INDIA",
     ):
         assert value in text
     assert "Gamma" not in text and "Delta" not in text and "Legacy" not in text
+    assert "Canada" not in text
     changed, _ = write(client, repo, "account", {
         "name": beta["data"]["name"], "city": "Mumbai", "state": beta["data"]["state"],
     }, current=beta, route=f"/api/accounts/{beta['entityId']}", method="PATCH")

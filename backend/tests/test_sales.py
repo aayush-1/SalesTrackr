@@ -161,26 +161,38 @@ def test_saved_city_suggestions_deduplicate_and_scope_existing_locations(client)
 
 
 def test_account_filters_apply_before_pagination_and_keep_legacy_accounts_readable(client):
-    for name, city, state in (
-        ("Alpha", " Pune ", " Maharashtra "), ("Beta", "Pune", "Maharashtra"),
-        ("Gamma", "Mumbai", "Maharashtra"), ("Delta", "Pune", "Karnataka"),
+    for name, city, state, country in (
+        ("Alpha", " Pune ", " Maharashtra ", "India"), ("Beta", "Pune", "Maharashtra", "india"),
+        ("Gamma", "Mumbai", "Maharashtra", "India"), ("Delta", "Pune", "Karnataka", "India"),
+        ("Canada", "Pune", "Maharashtra", "Canada"),
     ):
-        response, _ = write(client, "account", {"name": name, "city": city, "state": state})
+        response, _ = write(client, "account", {
+            "name": name, "city": city, "state": state, "country": country,
+        })
         assert response.status_code == 200
     repo = client.app.state.repo
     legacy = revision("account", uuid4().hex, {
         "name": "Legacy address only", "address": "Old office", "notes": "", "taxReference": "",
     })
     repo.commit(legacy)
-    assert client.get("/api/accounts").json()["total"] == 5
+    assert client.get("/api/accounts").json()["total"] == 6
     assert client.get(f"/api/entities/account/{legacy['entityId']}").status_code == 200
-    assert client.get("/api/accounts", params={"city": "PUNE"}).json()["total"] == 3
-    assert client.get("/api/accounts", params={"state": "maha"}).json()["total"] == 3
-    filters = {"search": " a ", "city": " pune ", "state": "MAHARASHTRA", "offset": 1, "limit": 1}
+    assert client.get("/api/accounts", params={"city": "PUNE"}).json()["total"] == 4
+    assert client.get("/api/accounts", params={"state": "maha"}).json()["total"] == 4
+    assert client.get("/api/accounts", params={"country": " INDIA "}).json()["total"] == 4
+    assert client.get("/api/accounts", params={"country": "canada"}).json()["items"][0]["data"][
+        "name"
+    ] == "Canada"
+    assert client.get("/api/accounts", params={"country": " "}).json()["total"] == 6
+    filters = {
+        "search": " a ", "city": " pune ", "state": "MAHARASHTRA", "country": " INDIA ",
+        "offset": 1, "limit": 1,
+    }
     page = client.get("/api/accounts", params=filters).json()
     assert page["total"] == 2 and [row["data"]["name"] for row in page["items"]] == ["Beta"]
     assert page["items"][0]["data"]["city"] == "Pune"
     assert client.get("/api/accounts", params={"city": "Unknown"}).json()["total"] == 0
+    assert client.get("/api/accounts", params={"country": "Unknown"}).json()["total"] == 0
 
 
 def test_accounts_pdf_exports_all_filtered_pages_and_contacts_without_truncating(client):
@@ -194,6 +206,9 @@ def test_accounts_pdf_exports_all_filtered_pages_and_contacts_without_truncating
     write(client, "account", {"name": "Excluded city", "city": "Mumbai", "state": "Maharashtra"})
     write(client, "account", {"name": "Excluded state", "city": "Pune", "state": "Karnataka"})
     write(client, "account", {"name": "Excluded company", "city": "Pune", "state": "Maharashtra"})
+    write(client, "account", {
+        "name": "Report Excluded country", "city": "Pune", "state": "Maharashtra", "country": "Canada",
+    })
     for name, email, phone in (
         ("Asha <Sales>", "asha@example.test", "+91 0000000001"),
         ("Zoya", "zoya@example.test", "+91 0000000002"),
@@ -203,7 +218,7 @@ def test_accounts_pdf_exports_all_filtered_pages_and_contacts_without_truncating
             "designation": "Sales & service", "email": email, "phone": phone,
         })
         assert response.status_code == 200
-    filters = {"search": "report", "city": "PUNE", "state": "maharashtra"}
+    filters = {"search": "report", "city": "PUNE", "state": "maharashtra", "country": " india "}
     assert len(client.get("/api/accounts", params={**filters, "limit": 24}).json()["items"]) == 24
     response = client.get("/api/accounts/pdf", params=filters)
     assert response.status_code == 200, response.text
@@ -217,7 +232,8 @@ def test_accounts_pdf_exports_all_filtered_pages_and_contacts_without_truncating
         assert account["data"]["name"] in text
     for value in ("Unit <A> & office", "Industrial Road", "Pune, Maharashtra, India",
                   "Asha <Sales>", "asha@example.test", "+91 0000000001", "Zoya",
-                  "zoya@example.test", "+91 0000000002", "Sales & service", "No contacts added"):
+                  "zoya@example.test", "+91 0000000002", "Sales & service", "No contacts added",
+                  "Country: india"):
         assert value in text
     assert "Excluded" not in text
     empty = client.get("/api/accounts/pdf", params={"city": "Unknown"})
