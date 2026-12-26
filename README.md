@@ -178,7 +178,7 @@ to production until those migration checks are complete.
 
 ## Models, account machines, and parts sent
 
-ProductTrackr's **Tools inventory** registers each physical gauge, fixture, or other tool with a
+ProductTrackr's **Tools inventory** registers each physical gauge, fixture, die, or other tool with a
 unique Tool ID, name, type, and specifications. Select optional tools on each product operation;
 new manufacturing records copy those requirements. Starting an operation issues its tools to the
 chosen supplier. The inventory shows total/available/issued counts and the supplier, product,

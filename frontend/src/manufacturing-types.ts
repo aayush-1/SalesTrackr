@@ -27,7 +27,7 @@ export interface SupplierAssignment {
   id: string; version: number; productId: string; stepId: string; supplierId: string;
   contactId: string | null; notes: string;
 }
-export type ToolCategory = 'gauge' | 'fixture' | 'other';
+export type ToolCategory = 'gauge' | 'fixture' | 'die' | 'other';
 export interface ToolSnapshot { id: string; name: string; code: string; category: ToolCategory; specifications: string }
 export interface ManufacturingTool extends ManufacturingEntity, ToolSnapshot {
   checkout: {
@@ -37,7 +37,7 @@ export interface ManufacturingTool extends ManufacturingEntity, ToolSnapshot {
 }
 export interface ToolInventory extends ManufacturingMeta {
   items: ManufacturingTool[]; total: number;
-  counts: { total: number; available: number; withVendor: number; gauge: number; fixture: number; other: number };
+  counts: { total: number; available: number; withVendor: number; gauge: number; fixture: number; die: number; other: number };
 }
 export type Master = Product | Operation | Supplier | CompanyContact | ManufacturingTool;
 export interface ManufacturingPage extends ManufacturingMeta { items: Master[]; total: number }

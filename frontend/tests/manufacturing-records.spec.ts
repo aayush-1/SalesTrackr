@@ -64,6 +64,7 @@ test('one tool inventory tracks optional multi-tool requirements, handover and p
     { code: 'TI-G-001', category: 'gauge', name: '25 mm plug gauge' },
     { code: 'TI-G-002', category: 'gauge', name: 'Thread gauge' },
     { code: 'TI-F-001', category: 'fixture', name: 'Gear machining fixture' },
+    { code: 'TI-D-001', category: 'die', name: 'Gear forming die' },
     { code: 'TI-T-001', category: 'other', name: 'Special collet' },
   ];
   await page.goto('/manufacturing/tools');
@@ -80,9 +81,17 @@ test('one tool inventory tracks optional multi-tool requirements, handover and p
   }
   const grid = page.getByRole('region', { name: 'Tool inventory', exact: true });
   await page.getByLabel('Search tools', { exact: true }).fill('TI-');
-  await expect(grid.locator('tbody tr')).toHaveCount(4);
+  await expect(grid.locator('tbody tr')).toHaveCount(tools.length);
   await page.getByLabel('Filter tools by type', { exact: true }).selectOption('gauge');
   await expect(grid.locator('tbody tr')).toHaveCount(2);
+  await expect(page.getByLabel('Filter tools by type', { exact: true }).getByRole('option', { name: 'Die (1)', exact: true })).toHaveCount(1);
+  await page.getByLabel('Filter tools by type', { exact: true }).selectOption('die');
+  await expect(grid.locator('tbody tr')).toHaveCount(1);
+  await expect(grid.locator('tbody tr')).toContainText('TI-D-001');
+  await expect(grid.locator('tbody tr').getByRole('cell', { name: 'Die', exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByLabel('Filter tools by type', { exact: true }).selectOption('die');
+  await expect(grid.locator('tbody tr')).toContainText('Gear forming die');
   await page.getByLabel('Filter tools by type', { exact: true }).selectOption('');
   await page.goto(`/manufacturing/products/${source.productId}`);
   await page.getByRole('button', { name: 'Edit ToolInventory Raw material instructions', exact: true }).click();
@@ -91,19 +100,19 @@ test('one tool inventory tracks optional multi-tool requirements, handover and p
   const selected = edit.getByRole('list', { name: 'Selected tools', exact: true });
   await expect(selected).toHaveCount(0);
   for (const tool of tools) await picker.selectOption({ label: `${tool.code} · ${tool.name}` });
-  await expect(selected.getByRole('listitem')).toHaveCount(4);
+  await expect(selected.getByRole('listitem')).toHaveCount(tools.length);
   await expect(picker.getByRole('option', { name: `${tools[0].code} · ${tools[0].name}`, exact: true })).toHaveCount(0);
   await expect(edit).not.toContainText('Select each physical gauge');
   await expect(edit).not.toContainText('Choose an existing operation or create one here.');
   await selected.getByRole('button', { name: `Remove tool ${tools[0].code}`, exact: true }).click();
-  await expect(selected.getByRole('listitem')).toHaveCount(3);
+  await expect(selected.getByRole('listitem')).toHaveCount(tools.length - 1);
   await expect(picker.getByRole('option', { name: `${tools[0].code} · ${tools[0].name}`, exact: true })).toHaveCount(1);
   await edit.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(edit).toHaveCount(0);
   await page.getByRole('button', { name: 'Edit ToolInventory Raw material instructions', exact: true }).click();
-  await expect(selected.getByRole('listitem')).toHaveCount(3);
+  await expect(selected.getByRole('listitem')).toHaveCount(tools.length - 1);
   await picker.selectOption({ label: `${tools[0].code} · ${tools[0].name}` });
-  await expect(selected.getByRole('listitem')).toHaveCount(4);
+  await expect(selected.getByRole('listitem')).toHaveCount(tools.length);
   await page.setViewportSize({ width: 320, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('operation-tools-dropdown.png'), fullPage: true });
@@ -111,8 +120,11 @@ test('one tool inventory tracks optional multi-tool requirements, handover and p
   await edit.getByRole('button', { name: 'Save changes', exact: true }).click();
   await expect(edit).toHaveCount(0);
   await expect(page.locator('.bt-step').first()).toContainText('TI-F-001');
+  await expect(page.locator('.bt-step').first()).toContainText('TI-D-001');
+  await expect(page.locator('.bt-step').first()).toContainText('(Die)');
   await page.goto(`/manufacturing/records/new?productId=${source.productId}`);
   await expect(page.locator('.bt-route-preview li').first()).toContainText('TI-G-002');
+  await expect(page.locator('.bt-route-preview li').first()).toContainText('TI-D-001');
   await page.getByLabel('Quantity *', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Create manufacturing record', exact: true }).click();
   await expect(page).toHaveURL(/\/manufacturing\/records\/[a-z0-9]{32}$/);
@@ -121,7 +133,7 @@ test('one tool inventory tracks optional multi-tool requirements, handover and p
   await page.getByRole('navigation', { name: 'Manufacturing navigation' }).getByRole('link', { name: 'Tools inventory', exact: true }).click();
   await page.getByLabel('Search tools', { exact: true }).fill('TI-');
   await page.getByLabel('Filter tools by location', { exact: true }).selectOption('vendor');
-  await expect(grid.locator('tbody tr')).toHaveCount(4);
+  await expect(grid.locator('tbody tr')).toHaveCount(tools.length);
   await expect(grid.locator('tbody tr').first()).toContainText('ToolInventory Company');
   await expect(grid.locator('tbody tr').first()).toContainText('ToolInventory Gear');
   await expect(grid.locator('tbody tr').first()).toContainText('ToolInventory Raw material');
@@ -232,7 +244,7 @@ test('one tool inventory tracks optional multi-tool requirements, handover and p
   await page.goto('/manufacturing/tools');
   await page.getByLabel('Search tools', { exact: true }).fill('TI-');
   await page.getByLabel('Filter tools by location', { exact: true }).selectOption('available');
-  await expect(grid.locator('tbody tr')).toHaveCount(4);
+  await expect(grid.locator('tbody tr')).toHaveCount(tools.length);
   await expect(grid.locator('tbody tr').first()).toContainText('Available in-house');
   expect(errors).toEqual([]);
 });
