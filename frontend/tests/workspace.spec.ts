@@ -210,6 +210,38 @@ test('sample workspace and mobile navigation', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('new sales filter accounts by market and retain the enquiry when switching', async ({ page }) => {
+  const items = ['IN', 'Japan', ''].map((country, index) => ({
+    entityId: 'company-' + index, data: { name: 'Company ' + index, country },
+  }));
+  await page.route('**/api/accounts?**', route => route.fulfill({ json: { items, total: items.length } }));
+  await page.route('**/api/contacts?**', route => route.fulfill({ json: {
+    items: [{ entityId: 'person', data: { name: 'Buyer' } }],
+  } }));
+  await page.goto('/records/new');
+  const market = page.getByLabel('Market', { exact: true });
+  const account = page.getByLabel('Account *', { exact: true });
+  const contact = page.getByLabel('Contact person (optional)');
+  await expect(market).toHaveValue('domestic');
+  await expect(account.locator('option')).toHaveText(['Select a company', 'Company 0']);
+  await account.selectOption('company-0');
+  await contact.selectOption('person');
+  await page.getByLabel('Product / requirement notes').fill('Keep draft');
+  await market.selectOption('international');
+  await expect(account).toHaveValue('');
+  await expect(contact).toBeDisabled();
+  await expect(contact).toHaveValue('');
+  await expect(account.locator('option')).toHaveText(['Select a company', 'Company 1']);
+  await expect(page.getByLabel('Product / requirement notes')).toHaveValue('Keep draft');
+  await market.selectOption('unassigned');
+  await expect(account.locator('option')).toHaveText(['Select a company', 'Company 2']);
+  await page.goto('/records/new?accountId=company-1');
+  await expect(market).toHaveValue('international');
+  await expect(account).toHaveValue('company-1');
+  await page.getByRole('button', { name: 'Create a new account' }).click();
+  await expect(page.getByRole('dialog').getByLabel('Country', { exact: true })).toHaveValue('');
+});
+
 test('create account and record, progress, pay, close, filter and retain history', async ({ page }) => {
   test.setTimeout(60000);
   const unique = Date.now();
@@ -596,7 +628,7 @@ test('sales filters use acquisition dates and hide redundant stage columns', asy
   await page.goto('/view/followups');
   await expect(page.getByRole('heading', { name: 'Follow-ups', exact: true })).toBeVisible();
   await expect(page.getByRole('navigation').getByRole('link')).toHaveText([
-    'Overview', 'Accounts', 'All sales records', 'New leads', 'Follow-ups', 'Order in hand',
+    'Overview', 'Accounts', 'International', 'All sales records', 'New leads', 'Follow-ups', 'Order in hand',
     'Dispatched', 'Delivered', 'Payment pending', 'Payment received', 'Closed', 'Feedback pending', 'Discarded',
   ]);
   await page.getByLabel('Lead acquired date', { exact: true }).selectOption('today');

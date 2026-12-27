@@ -3,7 +3,9 @@ from typing import Annotated, Generic, Literal, TypeVar
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+
+from .countries import country_name
 
 STAGES = [
     "new_lead",
@@ -97,6 +99,15 @@ class AccountFields(Model):
     notes: Text = ""
 
 
+class AccountInput(AccountFields):
+    """Validate supplied countries without rewriting legacy stored accounts."""
+
+    @field_validator("country")
+    @classmethod
+    def valid_country(cls, value):
+        return country_name(value)
+
+
 class AccountData(AccountFields):
     machines: list[AccountMachine] = Field(default_factory=list, max_length=200)
 
@@ -163,12 +174,15 @@ class SentPartData(Model):
         return self
 
 
-class ContactData(Model):
-    accountId: Identifier
+class ContactFields(Model):
     name: Name
     email: Annotated[str, StringConstraints(max_length=254)] = ""
     phone: Annotated[str, StringConstraints(max_length=80)] = ""
     designation: Annotated[str, StringConstraints(max_length=200)] = ""
+
+
+class ContactData(ContactFields):
+    accountId: Identifier
 
 
 class RecordFields(Model):

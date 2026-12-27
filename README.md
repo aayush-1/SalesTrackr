@@ -5,6 +5,30 @@ A private sales workspace: one customer account, one record per enquiry, and a d
 ## Included
 
 - Searchable account list and contact people, including inline account creation.
+- Account creation, editing and country filtering use a fixed country/territory dropdown.
+  **Accounts** lists India only, with company search and a state filter. New accounts default
+  to India there. **International** starts new accounts with no country selected. Both views
+  share the same upload and records. PDF exports follow the selected market and filters.
+  CSV/Excel previews and account writes reject unrecognised names such as `Pak`; supported country
+  codes and common aliases are saved with their standard names. Missing countries stay optional.
+  Legacy misspellings remain readable and must be corrected or cleared when editing the account.
+  Country choices, recognised aliases and map identifiers come from one backend catalogue, used
+  by account forms, database writes, imports and the world map. Antarctica uses a labelled polar
+  marker because the base map has no Antarctic outline; outlying-island shapes share their country.
+- The **Bulk upload** button at the top of Accounts previews JSON, CSV and Excel (`.xlsx`) files, including all country tabs.
+  JSON is the default template: an array of Account objects with `name`, `country`, `state`, `city`,
+  `address`, `taxReference` and `notes`. Only `name` is required. Optional `contactName`, `email`, `phone`
+  and `designation` (spreadsheet headers: Contact name, Email, Phone, Designation) create one linked
+  contact per new account. The company name is used if no person is specified. Blank contact fields
+  create no contact. Use one email and phone per contact; for semicolon-separated spreadsheet lists,
+  the first is used and the full values remain in notes alongside extra columns, links and comments.
+  JSON rejects unknown fields, non-text values and repeated properties. Supports 2,000 rows / 5 MB.
+  Duplicate company names are skipped, including their contacts. Account and contact saves are separate;
+  retry a stopped contact save in the same dialog to reuse its write ID without recreating the account.
+- **International** combines a world map and searchable country dropdown with counts across
+  every page. Zoom in and drag to pan. All countries excludes India and accounts without a
+  country. Select Country not recorded separately to review those accounts. Map outlines load locally;
+  no account data is sent to mapping services. Outlines are credited to MapSVG / SVG Maps under CC BY 4.0.
 - Sales records headed by company name and location (from the account's location/address), with product notes instead of an enquiry title.
 - A dedicated **Edit** button beside product/requirement notes, alongside the top **Edit details** action for the full record.
 - Six dated stages: **New lead -> Follow-up -> Order in hand -> Dispatched -> Delivered -> Closed**.
@@ -38,7 +62,7 @@ Existing records remain untracked and are not replayed or bulk-migrated.
 
 Existing Quotation pending records appear as New lead, and Quotation sent records appear as Follow-up. An existing Follow-up date takes precedence; otherwise its date comes from the retired Quotation sent milestone. Later stages and quotation references stay intact, and original milestone dates remain in immutable history. No Quotation sent or Awaiting delivery tab is needed.
 
-No Excel import, amount/balance tracking, billing/invoice generation, refunds/payment ledger, formal order-cancellation processing, or performance dashboard. Discarding is a record flag, not a refund or deletion; restoring discarded records is not implemented. The Excel workbook informed the workflow; its customer data is not included.
+No sales-record Excel import, amount/balance tracking, billing/invoice generation, refunds/payment ledger, formal order-cancellation processing, or performance dashboard. Discarding is a record flag, not a refund or deletion; restoring discarded records is not implemented. The Excel workbook informed the workflow; its customer data is not included.
 
 ## Run locally
 

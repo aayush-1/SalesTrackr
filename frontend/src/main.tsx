@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import {
-  ArchiveX, Building2, CheckCheck, CircleDollarSign, ClipboardList, LayoutDashboard,
+  ArchiveX, Building2, CheckCheck, CircleDollarSign, ClipboardList, Globe2, LayoutDashboard,
   History, Layers, Leaf, Menu, MessageSquare, MessageSquareText, PackageCheck, PanelLeftClose, Plus, RefreshCw, Settings as SettingsIcon, Truck, Wrench,
 } from 'lucide-react';
 import { RefreshContext, WorkspaceContext, useResource } from './api';
@@ -51,6 +51,7 @@ function Workspace({ workspace, onRefresh }: { workspace: 'sales' | 'service'; o
     ['/service/records', 'All service records', ClipboardList],
   ] as const : [
     ['/', 'Overview', LayoutDashboard], ['/accounts', 'Accounts', Building2],
+    ['/international', 'International', Globe2],
     ...(identity.data?.manufacturingEnabled ? [['/models', 'Models', Layers]] as const : []),
     ['/records', 'All sales records', ClipboardList],
     ...(identity.data?.manufacturingEnabled ? [
@@ -154,7 +155,9 @@ createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><
   </Route>
   <Route element={<Shell />}>
     <Route index element={<DashboardPage />} />
-    <Route path="accounts" element={<Accounts />} />
+    <Route path="accounts" element={<Accounts key="domestic" />} />
+    <Route path="international" element={<Accounts key="international" international />} />
+    <Route path="international/new" element={<AccountForm international />} />
     <Route path="accounts/new" element={<AccountForm />} />
     <Route path="accounts/:id" element={<AccountDetail />} />
     <Route path="models" element={<ModelsPage />} />

@@ -30,6 +30,9 @@ async function mockWorkspace(page: Page, patch: Partial<BackupSettings> = {}): P
       if (request.method() === 'POST') mock.state.schedule.enabled = request.postDataJSON().weeklyEnabled;
       return route.fulfill({ json: mock.state });
     }
+    if (path === '/accounts/countries') return route.fulfill({ json: {
+      countries: ['India'], names: { india: 'India', in: 'India' }, mapCountries: { in: 'India' }, mapMarkers: [],
+    } });
     if (path === '/accounts/matches') return route.fulfill({ json: { name: new URL(request.url()).searchParams.get('name'), total: 0, exactCount: 0, items: [], complete: true, conflictCount: 0 } });
     if (path === '/backups/inspect') return route.fulfill({ json: preview() });
     if (path === '/backups') {
