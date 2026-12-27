@@ -6,11 +6,13 @@ import { Alert, Back, Field, Loading, Modal, PageHeader, PaymentBadge, SaveButto
 import { currentStage, formatDate, labels, stages } from '../types';
 import type { Account, Contact, Me, Page, RecordWorkspace, Revision, SalePart, SalesRecord } from '../types';
 import { AccountForm } from './accounts';
+import { countryKey, type CountryCatalog } from './account-country-names';
 import { PartLines, SalesPartsPanel } from './sales-parts';
 
 export function NewRecordPage() {
   const [query] = useSearchParams();
   const [accountId, setAccountId] = useState(query.get('accountId') || '');
+  const [chosenMarket, setChosenMarket] = useState('domestic');
   const [contactId, setContactId] = useState('');
   const [parts, setParts] = useState<SalePart[]>([]);
   const [accounts, setAccounts] = useState<Revision<Account>[]>([]);
@@ -21,6 +23,19 @@ export function NewRecordPage() {
   const me = useOutletContext<Me | null>();
   const navigate = useNavigate();
   const { save, busy, error } = useSave<SalesRecord>('record');
+  const catalog = useResource<CountryCatalog>('/accounts/countries');
+  const marketOf = (row: Revision<Account>) => {
+    const key = countryKey(row.data.country, catalog.data);
+    return key === 'india' ? 'domestic' : key ? 'international' : 'unassigned';
+  };
+  const selected = accounts.find(row => row.entityId === accountId);
+  const market = selected ? marketOf(selected) : chosenMarket;
+  const options = accounts.filter(row => marketOf(row) === market);
+  const canSwitch = () => !parts.length || window.confirm('Switch account and clear these part selections?');
+  const selectAccount = (id: string, nextMarket = market) => {
+    setChosenMarket(nextMarket);
+    setAccountId(id); setContactId(''); setParts([]); setNotice('');
+  };
   const contacts = useResource<{ items: Revision<Contact>[] }>(accountId ? `/contacts?accountId=${accountId}` : null);
   useEffect(() => {
     const controller = new AbortController();
@@ -43,15 +58,22 @@ export function NewRecordPage() {
     }}>
       <div className="form-section-title"><span>01</span><div><h2>Who is the enquiry for?</h2><p>Select an existing customer or create an account here.</p></div></div>
       <div className="form-grid">
+        <Field label="Market"><select value={market} onChange={e => {
+          if (!canSwitch()) return;
+          selectAccount('', e.target.value);
+        }}>
+          <option value="domestic">Domestic (India)</option>
+          <option value="international">International</option>
+          {accounts.some(row => marketOf(row) === 'unassigned') && <option value="unassigned">Country not recorded</option>}
+        </select></Field>
         <Field label="Account *"><select required value={accountId} onChange={e => {
-          if (parts.length && !window.confirm('Switch account and clear these part selections?')) return;
-          setAccountId(e.target.value); setContactId(''); setParts([]);
-        }}><option value="">Select a company</option>{accounts.map(a => <option key={a.entityId} value={a.entityId}>{a.data.name}{a.data.address ? ` - ${a.data.address}` : ''}</option>)}</select></Field>
-        <div className="inline-new"><button type="button" className="button" onClick={() => setNewAccount(true)}><Plus size={16} />Create a new account</button></div>
+          if (canSwitch()) selectAccount(e.target.value);
+        }}><option value="">Select a company</option>{options.map(a => <option key={a.entityId} value={a.entityId}>{a.data.name}{a.data.address ? ` - ${a.data.address}` : ''}</option>)}</select></Field>
         <Field label="Contact person (optional)"><select name="contactId" value={contactId} onChange={e => setContactId(e.target.value)} disabled={!accountId}><option value="">No contact selected</option>{contacts.data?.items.map(c => <option value={c.entityId} key={c.entityId}>{c.data.name}</option>)}</select></Field>
         <Field label="Lead acquired date" hint="Leave blank to use today. Enter an actual date for an older enquiry."><input name="acquiredOn" type="date" max={me?.today} /></Field>
+        <div className="inline-new"><button type="button" className="button" onClick={() => { if (canSwitch()) setNewAccount(true); }}><Plus size={16} />Create a new account</button></div>
       </div>
-      {accountError && <Alert>{accountError}</Alert>}{contacts.error && <Alert>{contacts.error}</Alert>}
+      {accountError && <Alert>{accountError}</Alert>}{catalog.error && <Alert>{catalog.error}</Alert>}{contacts.error && <Alert>{contacts.error}</Alert>}
       <div className="form-section-title"><span>02</span><div><h2>What is the requirement?</h2><p>Keep all related parts together in plain-language notes.</p></div></div>
       <div className="form-grid">
         <Field label="Product / requirement notes" wide><textarea name="productNotes" rows={5} maxLength={10000} placeholder="Part names, part numbers, quantities, specifications, sample requirements..." /></Field>
@@ -61,8 +83,8 @@ export function NewRecordPage() {
       <div className="info-note"><Check size={17} />New lead will be your first green stage. Quotation, order, and payment details come later.</div>
       {error && <Alert>{error}</Alert>}<div className="form-footer"><Link to="/records">Cancel</Link><SaveButton busy={busy}>Create sales record</SaveButton></div>
     </TrackedForm>
-    {newAccount && <Modal title="Create an account" onClose={() => setNewAccount(false)}><AccountForm onCreated={row => {
-      setAccounts(old => [...old.filter(a => a.entityId !== row.entityId), row]); setAccountId(row.entityId); setContactId('');
+    {newAccount && <Modal title="Create an account" onClose={() => setNewAccount(false)}><AccountForm international={market !== 'domestic'} onCreated={row => {
+      setAccounts(old => [...old.filter(a => a.entityId !== row.entityId), row]); selectAccount(row.entityId);
       setNewAccount(false); setNotice(`Account "${row.data.name}" is selected. Complete the enquiry below.`);
     }} /></Modal>}
   </>;

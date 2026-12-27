@@ -1,11 +1,16 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { ChevronDown, ChevronRight, Download, Mail, Pencil, Plus, UserRound } from 'lucide-react';
+import { ChevronDown, Download, Mail, Pencil, Plus, Upload, UserRound } from 'lucide-react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { api, usePdfDownload, useResource, useSave } from '../api';
 import { Alert, Back, Completeness, Empty, Field, Loading, Modal, PageHeader, SaveButton, TrackedForm, formValues, markFormSaved } from '../components';
 import type { Account, AccountMatches, Contact, Detail, Me, Page, Revision } from '../types';
 import { RecordList } from './lists';
 import { AccountMachines, ManualDeliveryForm } from './sales-parts';
+import { AccountCountries } from './account-countries';
+import { AccountImport } from './account-import';
+import { accountAddress, AccountTable } from './account-table';
+import { countryKey, countryName, type CountryCatalog } from './account-country-names';
+import { LinkedNotes } from './linked-notes';
 
 const indiaStates = [
   'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh',
@@ -80,47 +85,45 @@ function CityInput({ id, 'aria-describedby': describedBy, value, onChange, citie
   </div>;
 }
 
-function accountAddress(account: Account) {
-  return [account.address, [account.city, account.state, account.country].filter(Boolean).join(', ')].filter(Boolean).join('\n');
-}
-
-export function Accounts() {
+export function Accounts({ international = false }: { international?: boolean }) {
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [uploadLocked, setUploadLocked] = useState(false);
   const [search, setSearch] = useState('');
-  const [city, setCity] = useState('');
   const [state, setState] = useState('');
-  const [country, setCountry] = useState('');
   const [offset, setOffset] = useState(0);
-  const filters = new URLSearchParams({ search, city, state, country });
-  const { data, loading, error } = useResource<Page<Account>>(`/accounts?${filters}&offset=${offset}&limit=24`);
+  const filters = new URLSearchParams({ search, state, country: 'India', market: 'domestic' });
+  const { data, loading, error } = useResource<Page<Account>>(!international && !uploadOpen ? `/accounts?${filters}&offset=${offset}&limit=24` : null);
   const pdf = usePdfDownload(`/accounts/pdf?${filters}`, 'accounts.pdf');
-  return <><PageHeader eyebrow="CUSTOMER RELATIONSHIPS" title="Your accounts." description="Create a customer once. Keep every contact and enquiry connected."
-    action={<div className="actions"><button className="button" disabled={!data?.complete || loading || !!error || pdf.busy} onClick={pdf.download}><Download size={16} />{pdf.busy ? 'Creating PDF...' : 'Create PDF'}</button>
-      <Link className="button primary" to="/accounts/new"><Plus size={17} />New account</Link></div>} />
+  return <><PageHeader eyebrow="CUSTOMER RELATIONSHIPS" title={international ? 'International accounts.' : 'Your accounts.'}
+    description={international ? 'Explore companies outside India by country.' : 'India only. Search by company or filter by state.'}
+    action={<div className="actions">{!international && <button className="button" disabled={!data?.complete || loading || !!error || pdf.busy} onClick={pdf.download}><Download size={16} />{pdf.busy ? 'Creating PDF...' : 'Create PDF'}</button>}
+      <button className="button" disabled={uploadOpen || pdf.busy} onClick={() => setUploadOpen(true)}><Upload size={16} />Bulk upload</button>
+      <Link className="button primary" aria-disabled={uploadLocked} onClick={event => { if (uploadLocked) event.preventDefault(); }} to={international ? '/international/new' : '/accounts/new'}><Plus size={17} />New account</Link></div>} />
+    {uploadOpen && <Modal title="Bulk upload accounts" wide closeDisabled={uploadLocked} onClose={() => setUploadOpen(false)}><AccountImport onLockChange={setUploadLocked} /></Modal>}
+    {international ? <AccountCountries paused={uploadOpen} /> : <>
     <section className="panel account-filters"><fieldset className="report-filters" disabled={pdf.busy}><div className="filters">
       <Field label="Search accounts"><input placeholder="Search company names..." value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} /></Field>
-      <Field label="City"><input placeholder="Filter by city..." maxLength={200} value={city} onChange={e => { setCity(e.target.value); setOffset(0); }} /></Field>
       <Field label="State"><input placeholder="Filter by state..." maxLength={200} value={state} onChange={e => { setState(e.target.value); setOffset(0); }} /></Field>
-      <Field label="Country"><input placeholder="Filter by country..." maxLength={200} value={country} onChange={e => { setCountry(e.target.value); setOffset(0); }} /></Field>
-    </div></fieldset><div className="table-caption"><small>Filter by city, state, country, or any combination. PDF includes all matching accounts and their contacts, across every page.</small>
-      {(search || city || state || country) && <button className="text-button" disabled={pdf.busy} onClick={() => { setSearch(''); setCity(''); setState(''); setCountry(''); setOffset(0); }}>Clear filters</button>}</div></section>
+    </div></fieldset><div className="table-caption"><small>PDF includes all matching Indian accounts and their contacts.</small>
+      {(search || state) && <button className="text-button" disabled={pdf.busy} onClick={() => { setSearch(''); setState(''); setOffset(0); }}>Clear filters</button>}</div></section>
     {(error || pdf.error) && <Alert>{error || pdf.error}</Alert>}{loading && <Loading />}{data && <><Completeness meta={data} />
-      {!!data.items.length && <section className="panel"><div className="table-scroll"><table aria-label="Accounts" className="account-list"><thead><tr>
-        <th>Company</th><th>Location / address</th><th>GST / tax reference</th><th><span className="sr-only">Open account</span></th>
-      </tr></thead><tbody>{data.items.map(row => <tr key={row.entityId}>
-        <td><Link className="record-title" to={`/accounts/${row.entityId}`}>{row.data.name}</Link></td>
-        <td className="account-location pre-wrap">{accountAddress(row.data) || 'Location not added'}</td><td>{row.data.taxReference || 'Not added'}</td>
-        <td><Link className="icon-button" aria-label={`Open ${row.data.name}`} to={`/accounts/${row.entityId}`}><ChevronRight size={18} /></Link></td>
-      </tr>)}</tbody></table></div></section>}
+      {!!data.items.length && <AccountTable rows={data.items} />}
       {!data.items.length && <Empty title="No accounts found" text="Create a customer account to start tracking enquiries." />}
       <div className="pagination"><span>{data.total} accounts</span><div><button disabled={!offset} onClick={() => setOffset(offset - 24)}>Previous</button><button disabled={offset + 24 >= data.total} onClick={() => setOffset(offset + 24)}>Next</button></div></div>
-    </>}</>;
+    </>}</>}</>;
 }
 
-export function AccountForm({ existing, onDone, onCreated }: { existing?: Revision<Account>; onDone?: () => void; onCreated?: (row: Revision<Account>) => void }) {
+export function AccountForm({ existing, onDone, onCreated, international = false }: { international?: boolean; existing?: Revision<Account>; onDone?: () => void; onCreated?: (row: Revision<Account>) => void }) {
   const navigate = useNavigate();
   const { save, error, busy, errorCode, unconfirmed, setError } = useSave<Account>('account', existing?.entityId, existing?.id);
   const [name, setName] = useState(existing?.data.name || '');
-  const [country, setCountry] = useState(existing ? existing.data.country || '' : 'India');
+  const [country, setCountry] = useState(existing ? existing.data.country || '' : international ? '' : 'India');
+  const countryOptions = useResource<CountryCatalog>('/accounts/countries');
+  const invalidCountry = !!countryOptions.data && !!country && !countryOptions.data.countries.includes(country);
+  useEffect(() => {
+    const standard = countryName(country, countryOptions.data);
+    if (countryOptions.data?.countries.includes(standard) && standard !== country) setCountry(standard);
+  }, [country, countryOptions.data]);
   const [state, setState] = useState(existing?.data.state || '');
   const [city, setCity] = useState(existing?.data.city || '');
   const [cityScope, setCityScope] = useState({ country, state });
@@ -154,13 +157,16 @@ export function AccountForm({ existing, onDone, onCreated }: { existing?: Revisi
   useEffect(() => {
     if (errorCode === 'account_exists') setLookupVersion(version => version + 1);
   }, [errorCode]);
-  const blocked = !existing && !unconfirmed && (!companyName || checking || !!lookupError || !!matches?.exactCount || needsReview);
-  return <>{!existing && !onCreated && <><Back to="/accounts">All accounts</Back><PageHeader eyebrow="CUSTOMER RELATIONSHIPS" title="Create a new account." description="Add the company once, then connect its people and sales records." /></>}
+  const blocked = !countryOptions.data || !!countryOptions.error || invalidCountry ||
+    (!existing && !unconfirmed && (!companyName || checking || !!lookupError || !!matches?.exactCount || needsReview));
+  return <>{!existing && !onCreated && <><Back to={international ? '/international' : '/accounts'}>{international ? 'International accounts' : 'All accounts'}</Back><PageHeader eyebrow="CUSTOMER RELATIONSHIPS" title="Create a new account." description="Add the company once, then connect its people and sales records." /></>}
     <TrackedForm className={existing || onCreated ? '' : 'panel form-panel'} onSubmit={async e => {
       const form = e.currentTarget;
       const get = formValues(e);
       if (blocked) {
-        setError(matches?.exactCount ? 'This account already exists. Use an existing account below.' : 'Check and review existing account matches before creating a new account.');
+        setError(!countryOptions.data || countryOptions.error ? 'Load the country list before saving. Refresh and retry.'
+          : invalidCountry ? 'Select a country from the list or choose Country not recorded.'
+          : matches?.exactCount ? 'This account already exists. Use an existing account below.' : 'Check and review existing account matches before creating a new account.');
         return;
       }
       const result = await save(existing ? `/accounts/${existing.entityId}` : '/accounts', {
@@ -205,7 +211,14 @@ export function AccountForm({ existing, onDone, onCreated }: { existing?: Revisi
           </section>}
         </div>}
         <Field label="Location / address" hint="Shown below the company name on its sales records." wide><textarea name="address" rows={3} maxLength={10000} defaultValue={existing?.data.address} placeholder="Street, area or office address" /></Field>
-        <Field label="Country" hint="Defaults to India for new accounts; change or clear it if needed."><input name="country" maxLength={200} value={country} onChange={e => setCountry(e.target.value)} placeholder="e.g. India" /></Field>
+        <Field label="Country" hint={invalidCountry ? 'The saved country is not recognised. Choose the correct country before saving.'
+          : 'Select a country or territory. Choose Country not recorded if unknown.'}>
+          <select name="country" disabled={!countryOptions.data || !!countryOptions.error} value={country} onChange={e => setCountry(e.target.value)}>
+            <option value="">Country not recorded</option>
+            {country && !countryOptions.data?.countries.includes(country) && <option value={country} disabled>{country} (current value - select a country)</option>}
+            {countryOptions.data?.countries.map(value => <option key={value} value={value}>{value}</option>)}
+          </select>
+        </Field>
         <Field label="State" hint={india ? 'Indian states and union territories; optional.' : 'State, province or region; optional.'}>
           {india ? <select name="state" value={state} onChange={e => setState(e.target.value)}>
             <option value="">Select a state / union territory</option>
@@ -217,8 +230,9 @@ export function AccountForm({ existing, onDone, onCreated }: { existing?: Revisi
           <CityInput value={city} onChange={setCity} cities={cities} loading={cityScopeChanged || cityOptions.loading} failed={!!cityOptions.error} />
         </Field>
         <Field label="GST / tax reference"><input name="taxReference" maxLength={100} defaultValue={existing?.data.taxReference} /></Field>
-        <Field label="Account notes" wide><textarea name="notes" rows={3} maxLength={10000} defaultValue={existing?.data.notes} /></Field>
+        <Field label="Account notes" hint="Web links become clickable when saved." wide><textarea name="notes" rows={5} maxLength={10000} defaultValue={existing?.data.notes} /></Field>
       </div>
+      {countryOptions.error && <Alert>Could not load countries: {countryOptions.error} Refresh and retry before saving.</Alert>}
       {error && <Alert>{error}</Alert>}<div className="form-footer"><span>Contact people can be added on the account page.</span><SaveButton busy={busy} disabled={blocked}>{existing ? 'Save account' : 'Create account'}</SaveButton></div>
     </TrackedForm></>;
 }
@@ -249,17 +263,25 @@ export function AccountDetail() {
   const [delivery, setDelivery] = useState(false);
   const me = useOutletContext<Me>();
   const [contact, setContact] = useState<Revision<Contact> | 'new' | null>(null);
-  return <><Back to="/accounts">All accounts</Back>
+  const catalog = useResource<CountryCatalog>('/accounts/countries');
+  const international = account.data && countryKey(account.data.revision.data.country, catalog.data) !== 'india';
+  return <><Back to={international ? '/international' : '/accounts'}>{international ? 'International accounts' : 'All accounts'}</Back>
     {account.error && <Alert>{account.error}</Alert>}{account.loading && <Loading />}
     {account.data && <>
       <PageHeader eyebrow="ACCOUNT" title={account.data.revision.data.name} description={accountAddress(account.data.revision.data) || 'Location not added'}
         action={<div className="actions"><button className="button" onClick={() => setEdit(true)}><Pencil size={15} />Edit account</button>{me.manufacturingEnabled && <button className="button" onClick={() => setDelivery(true)}><Plus size={15} />Add past delivery</button>}<Link className="button primary" to={`/records/new?accountId=${id}`}><Plus size={16} />New sales record</Link></div>} />
       {location.state?.notice && <Alert tone="warning">{location.state.notice}</Alert>}
-      <div className="account-detail-grid"><section className="panel details-panel"><h2>Company details</h2><dl><dt>City</dt><dd>{account.data.revision.data.city || 'Not added'}</dd><dt>State</dt><dd>{account.data.revision.data.state || 'Not added'}</dd><dt>Country</dt><dd>{account.data.revision.data.country || 'Not added'}</dd><dt>GST / tax reference</dt><dd>{account.data.revision.data.taxReference || 'Not added'}</dd><dt>Notes</dt><dd className="pre-wrap">{account.data.revision.data.notes || 'No notes yet.'}</dd></dl></section>
+      <div className="account-detail-grid"><section className="panel details-panel"><h2>Company details</h2><dl><dt>City</dt><dd>{account.data.revision.data.city || 'Not added'}</dd><dt>State</dt><dd>{account.data.revision.data.state || 'Not added'}</dd><dt>Country</dt><dd>{account.data.revision.data.country || 'Not added'}</dd><dt>GST / tax reference</dt><dd>{account.data.revision.data.taxReference || 'Not added'}</dd></dl></section>
         <section className="panel details-panel"><div className="section-heading compact"><h2>Contact people</h2><button className="text-button" onClick={() => setContact('new')}><Plus size={15} />Add contact</button></div>
           {contacts.error && <Alert>{contacts.error}</Alert>}{contacts.data?.items.map(row => <div className="contact-row" key={row.entityId}><UserRound size={20} /><div><strong>{row.data.name}</strong><small>{row.data.designation}</small><span><Mail size={12} /> {row.data.email || row.data.phone || 'No contact details'}</span>{row.data.email && row.data.phone && <span>{row.data.phone}</span>}</div><button className="icon-button" aria-label={`Edit ${row.data.name}`} onClick={() => setContact(row)}><Pencil size={16} /></button></div>)}
           {!contacts.loading && !contacts.error && !contacts.data?.items.length && <p className="muted">No contact people yet.</p>}
         </section></div>
+      <section className="panel details-panel account-notes" aria-label="Saved account notes">
+        <h2>Account notes</h2>
+        <div className={`account-notes-content${account.data.revision.data.notes ? '' : ' muted'}`}>
+          {account.data.revision.data.notes ? <LinkedNotes text={account.data.revision.data.notes} /> : 'No notes yet.'}
+        </div>
+      </section>
       {me.manufacturingEnabled && <AccountMachines account={account.data.revision} />}
       <div className="section-title"><h2>Sales records for this account</h2></div><RecordList accountId={id} />
       {me.storageBackend === 'firestore' && <section className="panel details-panel"><div className="section-heading">

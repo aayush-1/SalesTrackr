@@ -343,7 +343,7 @@ test('ServiceTrackr separates service navigation, overview and shared Settings',
   }
   await page.goto('/');
   const salesNavigation = page.getByRole('navigation', { name: 'Main navigation' });
-  await expect(salesNavigation.locator(':scope > a:nth-of-type(-n+4)')).toHaveText(['Overview', 'Accounts', 'Models', 'All sales records']);
+  await expect(salesNavigation.locator(':scope > a:nth-of-type(-n+5)')).toHaveText(['Overview', 'Accounts', 'International', 'Models', 'All sales records']);
   await expect(salesNavigation.getByRole('link', { name: 'Engineers', exact: true })).toHaveCount(0);
   await expect(salesNavigation.getByRole('link', { name: 'All service records', exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Your service pipeline' })).toHaveCount(0);

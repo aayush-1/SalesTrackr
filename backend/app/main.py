@@ -2,6 +2,7 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import date
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, Query, Request
@@ -12,14 +13,17 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
+from .account_import import MAX_REQUEST as MAX_IMPORT_REQUEST
+from .account_import import ImportUpload, preview_upload
 from .auth import authenticate, protect_mutation
 from .backups import BACKUP_RETENTION, MAX_ARCHIVE, BackupManager
 from .config import Settings
+from .countries import COUNTRY_CATALOG
 from .demo import seed
 from .domain import (
     MODELS,
     AccountData,
-    AccountFields,
+    AccountInput,
     ContactData,
     DiscardChange,
     FeedbackChange,
@@ -152,7 +156,8 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                 protect_mutation(request, settings)
                 if request.method not in ("GET", "HEAD", "OPTIONS"):
                     limit = (
-                        MAX_ARCHIVE if request.url.path in (
+                        MAX_IMPORT_REQUEST if request.url.path == "/api/accounts/import/preview"
+                        else MAX_ARCHIVE if request.url.path in (
                             "/api/backups/inspect", "/api/backups/restore",
                             "/api/manufacturing/backups/inspect", "/api/manufacturing/backups/restore",
                         )
@@ -446,12 +451,14 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                     raise Problem("Record not found.", 404, "not_found")
             return {"writeId": uuid4().hex, "entityId": body.entityId or repo.backend.allocate()}
 
-    def account_page(search, city, state, country, offset, limit):
+    def account_page(search, city, state, country, offset, limit, market):
         if indexed:
-            return repo.query_accounts(search, offset, limit, city=city, state=state, country=country)
+            return repo.query_accounts(
+                search, offset, limit, city=city, state=state, country=country, market=market,
+            )
         rows = sorted(
             (r for r in repo.list("account")
-             if account_filters_match(r["data"], search, city, state, country)),
+             if account_filters_match(r["data"], search, city, state, country, market)),
             key=lambda r: (r["data"]["name"].casefold(), r["entityId"]),
         )
         return {"items": rows[offset:offset + limit], "total": len(rows)}
@@ -460,11 +467,16 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     def accounts(
         search: str = "", city: str = "", state: str = "",
         country: str = Query("", max_length=200),
+        market: Literal["", "domestic", "international", "unassigned"] = "",
         offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200),
     ):
         with repo.lock:
             repo.sync()
-            return {**account_page(search, city, state, country, offset, limit), **metadata()}
+            return {**account_page(search, city, state, country, offset, limit, market), **metadata()}
+
+    @app.get("/api/accounts/countries")
+    def account_countries():
+        return COUNTRY_CATALOG
 
     @app.get("/api/accounts/cities")
     def saved_account_cities(
@@ -481,6 +493,7 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     @app.get("/api/accounts/pdf")
     def accounts_report(
         search: str = "", city: str = "", state: str = "", country: str = Query("", max_length=200),
+        market: Literal["", "domestic", "international", "unassigned"] = "",
     ):
         from .parts_pdf import MAX_REPORT_ROWS, accounts_pdf
 
@@ -494,7 +507,7 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                     "Accounts or contacts may be incomplete. Resolve conflicts and refresh before exporting.",
                     409, "report_incomplete",
                 )
-            result = account_page(search, city, state, country, 0, MAX_REPORT_ROWS + 1)
+            result = account_page(search, city, state, country, 0, MAX_REPORT_ROWS + 1, market)
             if result["total"] > MAX_REPORT_ROWS:
                 raise Problem("Too many accounts for one PDF. Narrow the filters.", 413, "report_size")
             contacts = (
@@ -507,7 +520,8 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
             content = accounts_pdf(
                 [f"Company search: {search.strip() or 'All companies'}",
                  f"City: {city.strip() or 'All cities'}", f"State: {state.strip() or 'All states'}",
-                 f"Country: {country.strip() or 'All countries'}"],
+                 f"Country: {country.strip() or 'All countries'}",
+                 *([f"Market: {market.title()}"] if market else [])],
                 result["items"], contacts,
             )
             if indexed:
@@ -524,7 +538,7 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
             })
 
     @app.post("/api/accounts")
-    def create_account(body: Write[AccountFields], request: Request):
+    def create_account(body: Write[AccountInput], request: Request):
         data = body.data.model_dump()
         if "country" not in body.data.model_fields_set:
             data["country"] = "India"
@@ -532,6 +546,19 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
             "account", body, "create_account", request,
             lambda _: AccountData(**data), create=True,
         )
+
+    @app.post("/api/accounts/import/preview")
+    def preview_account_import(body: ImportUpload, request: Request):
+        with repo.lock:
+            repo.sync(force=True)
+            if indexed:
+                repo.check_generation(request.headers.get("x-salestrackr-generation"))
+            if not metadata()["complete"]:
+                raise Problem(
+                    "Resolve conflicts and refresh before importing accounts.", 409, "import_incomplete",
+                )
+            names = {account_name_key(row["data"]["name"]) for row in repo.list("account")}
+            return {**preview_upload(body, names), **metadata()}
 
     @app.get("/api/accounts/matches")
     def matching_accounts(name: str = Query("", max_length=200), exclude: str | None = None):
@@ -547,7 +574,7 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
             }
 
     @app.patch("/api/accounts/{entity_id}")
-    def edit_account(entity_id: str, body: Write[AccountFields], request: Request):
+    def edit_account(entity_id: str, body: Write[AccountInput], request: Request):
         require_id(entity_id, body.entityId)
         data = body.data.model_dump()
         if "country" not in body.data.model_fields_set:

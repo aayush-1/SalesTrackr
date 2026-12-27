@@ -134,6 +134,53 @@ def test_editing_legacy_account_does_not_assign_a_country(client):
     assert edited.json()["revision"]["data"]["country"] == ""
 
 
+@pytest.mark.parametrize("country,expected", [
+    ("Pakistan", "Pakistan"), (" PK ", "Pakistan"), ("USA", "United States"),
+    ("U.A.E.", "United Arab Emirates"), (" turkiye ", "Turkey"),
+    ("Myanmar", "Myanmar"), ("Myanmar (Burma)", "Myanmar"),
+])
+def test_account_countries_are_saved_with_standard_names(client, country, expected):
+    response, _ = write(client, "account", {"name": "Standard country", "country": country})
+    assert response.status_code == 200, response.text
+    assert response.json()["revision"]["data"]["country"] == expected
+
+
+@pytest.mark.parametrize("country", ["Pak", "Japna", "ZZ"])
+def test_unknown_countries_are_rejected_on_create_and_edit_without_account_writes(client, country):
+    rejected, _ = write(client, "account", {"name": "Invalid country", "country": country})
+    assert rejected.status_code == 422
+    assert "country from the list" in rejected.text
+    assert client.get("/api/accounts").json()["total"] == 0
+    created, _ = write(client, "account", {"name": "Known country", "country": "Pakistan"})
+    current = created.json()["revision"]
+    rejected, _ = write(
+        client, "account", {"name": "Known country", "country": country},
+        f"/api/accounts/{current['entityId']}", current, method="PATCH",
+    )
+    assert rejected.status_code == 422
+    assert client.get(f"/api/entities/account/{current['entityId']}").json()["revision"] == current
+
+
+def test_legacy_country_remains_readable_and_can_be_corrected_without_guessing(client):
+    legacy = revision("account", uuid4().hex, {"name": "Legacy country", "country": "Pak"})
+    client.app.state.repo.commit(legacy)
+    stored = client.get(f"/api/entities/account/{legacy['entityId']}").json()["revision"]
+    assert stored["data"]["country"] == "Pak"
+    edited, _ = write(
+        client, "account", {"name": "Legacy country", "notes": "Keep the original country"},
+        f"/api/accounts/{legacy['entityId']}", legacy, method="PATCH",
+    )
+    assert edited.status_code == 200, edited.text
+    current = edited.json()["revision"]
+    assert current["data"]["country"] == "Pak"
+    corrected, _ = write(
+        client, "account", {"name": "Legacy country", "country": "Pakistan"},
+        f"/api/accounts/{current['entityId']}", current, method="PATCH",
+    )
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["revision"]["data"]["country"] == "Pakistan"
+
+
 def test_saved_city_suggestions_deduplicate_and_scope_existing_locations(client):
     for name, city, state, country in (
         ("City alpha", "Pune", "Maharashtra", "India"),
@@ -158,6 +205,18 @@ def test_saved_city_suggestions_deduplicate_and_scope_existing_locations(client)
         "country": "Canada", "state": "Ontario",
     }).json()["cities"] == ["Toronto"]
     assert client.get("/api/accounts/cities", params={"state": "Unknown"}).json()["cities"] == []
+
+
+def test_account_markets_separate_aliases_and_unassigned_before_pagination(client):
+    for name, country in (("Alias", "IN"), ("Domestic", "India"), ("Abroad", "Japan"), ("Unknown", "")):
+        client.app.state.repo.commit(revision("account", uuid4().hex, {"name": name, "country": country}))
+    for market, count, first in (
+        ("domestic", 2, "Alias"), ("international", 1, "Abroad"), ("unassigned", 1, "Unknown"),
+    ):
+        page = client.get("/api/accounts", params={"market": market, "limit": 1}).json()
+        assert page["total"] == count
+        assert page["items"][0]["data"]["name"] == first
+    assert client.get("/api/accounts?market=international&country=India").json()["total"] == 0
 
 
 def test_account_filters_apply_before_pagination_and_keep_legacy_accounts_readable(client):

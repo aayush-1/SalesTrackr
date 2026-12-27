@@ -2,6 +2,7 @@ from datetime import date
 from difflib import SequenceMatcher
 from unicodedata import normalize
 
+from .countries import COUNTRY_CATALOG, country_key
 from .domain import STAGES, Problem, record_stage, today
 
 VIEWS = {
@@ -24,7 +25,16 @@ def account_name_key(name):
     return "".join(character for character in folded if character.isalnum()) or folded.strip()
 
 
-def account_filters_match(data, search="", city="", state="", country=""):
+def account_filters_match(data, search="", city="", state="", country="", market=""):
+    if market:
+        names = COUNTRY_CATALOG["names"]
+        key = country_key(data.get("country", ""))
+        name = names.get(key, key)
+        group = "domestic" if name == "India" else "international" if name else "unassigned"
+        target = country_key(country)
+        if group != market or (target and name != names.get(target, target)):
+            return False
+        country = ""
     return all(
         term.strip().casefold() in data.get(field, "").casefold()
         for field, term in (("name", search), ("city", city), ("state", state), ("country", country))

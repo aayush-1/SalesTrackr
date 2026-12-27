@@ -962,6 +962,7 @@ footer {
 }
 .account-filters {
   margin-bottom: 24px;
+  overflow: visible;
 }
 .city-picker,.customer-picker {
   position: relative;
@@ -1011,6 +1012,10 @@ footer {
   overflow-wrap: anywhere;
 }
 .city-picker-options button[aria-selected=true],.customer-picker-options button[aria-selected=true] {
+  background: #eff5e9;
+  color: #256550;
+}
+.country-filter .city-picker-options button.active {
   background: #eff5e9;
   color: #256550;
 }
@@ -1143,6 +1148,35 @@ footer {
 .details-panel>dl {
   margin-top: 19px;
 }
+.account-notes {
+  margin-top: 22px;
+  min-width: 0;
+}
+.account-notes-content {
+  min-height: 110px;
+  max-height: 360px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid #dce2dc;
+  border-radius: 12px;
+  background: #f8faf6;
+  padding: 18px;
+  line-height: 1.7;
+}
+.account-notes-content a {
+  color: #386637;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.account-notes-content a:hover {
+  color: #203e24;
+}
+.account-notes-content a:focus-visible {
+  outline: 2px solid #386637;
+  outline-offset: 3px;
+  border-radius: 2px;
+}
 .contact-row {
   display: flex;
   align-items: flex-start;
@@ -1211,6 +1245,26 @@ footer {
   border-radius: 12px;
   padding: 25px 28px;
   box-shadow: 0 20px 80px #0004;
+}
+.modal.wide {
+  width: 960px;
+}
+.modal.wide .account-import {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.modal.wide .account-import .table-scroll {
+  max-height: 42vh;
+  overflow: auto;
+}
+.modal.wide .account-import .form-footer {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 14px 0;
+  background: #fcfdf9;
 }
 .modal-header {
   display: flex;
@@ -2571,6 +2625,434 @@ th {
   color: #245b45;
   border-color: #245b45;
   font-weight: 650;
+}
+.country-explorer {
+  overflow: hidden;
+  margin-bottom: 22px;
+  border: 1px solid #294c40;
+  border-radius: 18px;
+  background: radial-gradient(ellipse at 12% 20%, #254e40 0, transparent 55%), #112d27;
+  color: #f4fff7;
+  box-shadow: 0 14px 34px #14352816;
+}
+.country-explorer-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 28px 30px 24px;
+  border-bottom: 1px solid #6d9b8533;
+}
+.country-explorer .eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #9de2b9;
+  font-size: 10px;
+  letter-spacing: 2px;
+}
+.country-explorer h2 {
+  margin: 10px 0 8px;
+  font-size: clamp(24px, 3vw, 34px);
+  letter-spacing: -1.1px;
+}
+.country-explorer-heading p {
+  max-width: 400px;
+  color: #b0cbbb;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.country-coverage-stats {
+  display: flex;
+  flex-shrink: 0;
+  gap: 25px;
+}
+.country-coverage-stats div {
+  display: grid;
+  gap: 7px;
+}
+.country-coverage-stats strong {
+  font-size: 30px;
+  letter-spacing: -1px;
+  font-weight: 600;
+}
+.country-coverage-stats span {
+  color: #b0cbbb;
+  font-size: 11px;
+}
+.country-explorer-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 245px;
+}
+.account-world-map {
+  min-width: 0;
+  position: relative;
+  padding: 12px 12px 16px;
+}
+.account-world-svg {
+  display: block;
+  width: 100%;
+  max-height: 440px;
+  min-height: 250px;
+}
+.account-world-svg.zoomed {
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+.account-world-svg.zoomed:active, .account-world-svg.zoomed:active * {
+  cursor: grabbing;
+}
+.world-country {
+  stroke: #88b69a66;
+  stroke-width: 0.6;
+  outline: none;
+  transition: fill 150ms ease, stroke 150ms ease;
+}
+.world-country.has-accounts {
+  cursor: pointer;
+  stroke: #c7ffe0aa;
+}
+.world-country.has-accounts:hover,.world-country:focus-visible,.world-country.selected {
+  stroke: #fff5d5;
+  stroke-width: 1.8;
+  filter: drop-shadow(0 0 4px #dcf8bc66);
+}
+.world-country-marker {
+  cursor: pointer;
+  outline: none;
+}
+.world-country-marker circle {
+  fill: #bdf5cd;
+  stroke: #12392c;
+  stroke-width: 1.5;
+}
+.world-country-marker text {
+  fill: #13392b;
+  font-size: 11px;
+  font-weight: 750;
+  pointer-events: none;
+}
+.world-country-marker.selected circle,.world-country-marker:hover circle,.world-country-marker:focus-visible circle {
+  fill: #ffdc94;
+  stroke: #fff;
+  stroke-width: 2;
+}
+.world-map-controls {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 1;
+  display: flex;
+  gap: 5px;
+}
+.world-map-controls button {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid #93baa64d;
+  border-radius: 8px;
+  background: #163b30dd;
+  color: #e5ffef;
+}
+.world-map-controls button:hover,.world-map-controls button:focus-visible {
+  background: #365f43;
+}
+.world-map-controls button:disabled {
+  opacity: 0.35;
+}
+.world-map-tooltip {
+  position: absolute;
+  left: 20px;
+  bottom: 80px;
+  display: grid;
+  gap: 5px;
+  max-width: calc(100% - 40px);
+  padding: 12px 16px;
+  border: 1px solid #d7e9dc;
+  border-radius: 10px;
+  background: #f2fff5;
+  color: #173e2a;
+  box-shadow: 0 8px 25px #071e2740;
+  pointer-events: none;
+  font-size: 12px;
+}
+.world-map-tooltip span {
+  font-size: 11px;
+}
+.world-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 17px;
+  padding: 10px 12px;
+  color: #c1d7c8;
+  font-size: 10px;
+}
+.world-map-legend span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.world-map-legend i {
+  width: 24px;
+  height: 7px;
+  border-radius: 3px;
+}
+.map-empty {
+  background: #294942;
+  border: 1px solid #719985;
+}
+.map-scale {
+  background: linear-gradient(90deg, #438d67, #a5f1bd);
+}
+.map-selected {
+  background: #ffdc94;
+}
+.world-map-attribution,.world-map-unmatched {
+  margin: 8px 12px 0;
+  color: #abc6b6;
+  font-size: 10px;
+  line-height: 1.6;
+}
+.world-map-attribution a {
+  color: inherit;
+  text-decoration: underline;
+}
+.country-explorer-rail {
+  padding: 25px 21px;
+  border-left: 1px solid #6d9b8533;
+  background: #0d241e66;
+}
+.country-rail-eyebrow {
+  color: #a7cead;
+  font-size: 9px;
+  letter-spacing: 1.6px;
+}
+.country-explorer-rail h3 {
+  margin: 15px 0 10px;
+  font-size: 20px;
+  line-height: 1.25;
+  letter-spacing: -0.5px;
+}
+.country-explorer-rail p {
+  color: #b4cdbb;
+  font-size: 12px;
+  line-height: 1.7;
+}
+.country-market-list {
+  display: grid;
+  gap: 7px;
+  margin-top: 20px;
+}
+.country-market-list button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 45px;
+  padding: 11px 10px;
+  border: 1px solid #547e6038;
+  border-radius: 8px;
+  background: #34544135;
+  color: #e7f6eb;
+  text-align: left;
+  font-size: 12px;
+}
+.country-market-list button:hover,.country-market-list button:focus-visible {
+  border-color: #9acfac;
+  background: #47694f66;
+}
+.country-market-list span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-wrap: anywhere;
+}
+.country-selection-summary strong {
+  display: block;
+  margin-top: 15px;
+  font-size: 44px;
+  font-weight: 550;
+  letter-spacing: -1.8px;
+}
+.country-selection-summary>span {
+  color: #c0d8c3;
+  font-size: 12px;
+}
+.country-company-preview {
+  display: grid;
+  margin: 18px 0;
+}
+.country-company-preview a {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid #6d9b8533;
+  color: #e8f6eb;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.country-company-preview a svg {
+  flex-shrink: 0;
+}
+.country-view-button {
+  width: 100%;
+  justify-content: space-between;
+  background: #d4f1cd;
+  color: #173f25;
+  border-color: #d4f1cd;
+}
+.country-reset-button {
+  margin-top: 17px;
+  padding: 0;
+  background: transparent;
+  color: #c0d5c4;
+  font-size: 11px;
+  text-decoration: underline;
+}
+.country-selection-controls {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(220px, 1.3fr);
+  align-items: start;
+  gap: 20px;
+}
+.country-explorer-filters {
+  padding: 20px 30px;
+  border-bottom: 1px solid #6d9b8533;
+  background: #0e261e55;
+}
+.country-explorer-filters .field>label {
+  color: #d3eadb;
+}
+.country-explorer-filters .field>small {
+  color: #b0cbbb;
+}
+.country-explorer-filters input,.country-explorer-filters select {
+  border-color: #648574;
+  background: #18372b;
+  color: #f1fff4;
+}
+.country-explorer-filters input::placeholder {
+  color: #b0cbbb;
+}
+.country-explorer-filters .country-filter .city-picker-toggle {
+  color: #e9f4ef;
+}
+.country-explorer-filters .country-filter .city-picker-toggle:hover {
+  background: #2c5545;
+}
+.country-explorer-filters option {
+  background: #f4fff7;
+  color: #183c2b;
+}
+.country-account-results {
+  scroll-margin-top: 24px;
+  outline-offset: 5px;
+}
+.country-results-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 24px 0 16px;
+}
+.country-results-heading h2 {
+  font-size: 21px;
+  letter-spacing: -0.5px;
+}
+.country-results-heading>span {
+  color: #536c59;
+  font-size: 12px;
+}
+.world-map-loading {
+  display: grid;
+  place-items: center;
+  min-height: 350px;
+  color: #bdd9c3;
+}
+@media (max-width: 900px) {
+  .country-explorer-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .country-explorer-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .country-explorer-rail {
+    border-left: 0;
+    border-top: 1px solid #6d9b8533;
+  }
+  .country-market-list {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  }
+  .country-company-preview {
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 0 18px;
+  }
+  .country-explorer-heading {
+    padding: 24px;
+  }
+}
+@media (max-width: 560px) {
+  .country-selection-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .country-coverage-stats {
+    width: 100%;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .country-coverage-stats strong {
+    font-size: 25px;
+  }
+  .country-coverage-stats span {
+    font-size: 10px;
+  }
+  .country-explorer-heading {
+    padding: 21px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .world-map-shapes,.world-country {
+    transition: none;
+  }
+}
+.account-import {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+.account-import .section-heading,.import-template-actions {
+  flex-wrap: wrap;
+}
+.import-template-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.import-template-actions select {
+  width: auto;
+  max-width: 100%;
+}
+.account-import .table-scroll {
+  max-width: 100%;
+  min-width: 0;
+}
+.account-import-details {
+  min-width: 180px;
+  max-width: 420px;
+  overflow-wrap: anywhere;
+}
+.account-import-details p {
+  margin-top: 12px;
 }
 .backup-settings {
   display: grid;

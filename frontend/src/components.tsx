@@ -57,9 +57,12 @@ export function TrackedForm(props: FormHTMLAttributes<HTMLFormElement>) {
   }} />;
 }
 export function markFormSaved(form: HTMLFormElement) { form.dataset.dirty = 'false'; }
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+export function Modal({ title, onClose, children, closeDisabled = false, wide = false }: {
+  title: string; onClose: () => void; children: ReactNode; closeDisabled?: boolean; wide?: boolean;
+}) {
   const ref = useRef<HTMLElement>(null);
   const close = () => {
+    if (closeDisabled) return;
     if (!ref.current?.querySelector('form[data-dirty="true"]') || window.confirm('Discard unsaved changes?')) onClose();
   };
   useEffect(() => {
@@ -67,8 +70,9 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
     ref.current?.querySelector<HTMLElement>('input,select,textarea,button')?.focus();
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
-      const focusable = [...(ref.current?.querySelectorAll<HTMLElement>('input,select,textarea,button,a[href]') || [])]
-        .filter(el => !el.hasAttribute('disabled'));
+      const focusable = [...(ref.current?.querySelectorAll<HTMLElement>('input,select,textarea,button,a[href],summary,[tabindex]') || [])]
+        .filter(el => !el.hasAttribute('disabled') && el.tabIndex >= 0 && el.getClientRects().length > 0);
+      if (!focusable.length) { event.preventDefault(); ref.current?.focus(); return; }
       const first = focusable[0], last = focusable[focusable.length - 1];
       if (event.shiftKey && document.activeElement === first) { last?.focus(); event.preventDefault(); }
       else if (!event.shiftKey && document.activeElement === last) { first?.focus(); event.preventDefault(); }
@@ -76,8 +80,8 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
     document.addEventListener('keydown', keydown);
     return () => { document.removeEventListener('keydown', keydown); if (previous instanceof HTMLElement) previous.focus(); };
   }, []);
-  return <div className="modal-backdrop"><section ref={ref} className="modal" role="dialog" aria-modal="true" aria-label={title}>
-    <div className="modal-header"><h2>{title}</h2><button type="button" className="icon-button" aria-label="Close dialog" onClick={close}><X /></button></div>
+  return <div className="modal-backdrop"><section ref={ref} className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
+    <div className="modal-header"><h2>{title}</h2><button type="button" className="icon-button" aria-label="Close dialog" disabled={closeDisabled} onClick={close}><X /></button></div>
     {children}</section></div>;
 }
 export function Back({ to, children }: { to: string; children: ReactNode }) {
