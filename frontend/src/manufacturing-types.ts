@@ -1,5 +1,6 @@
 export type Directory = 'products' | 'operations' | 'suppliers' | 'contacts';
 export interface ManufacturingMeta {
+  email: string; isAdmin: boolean; permissions: string[];
   workspaceId: string; generation: string; mode: 'demo' | 'production'; storageBackend: 'firestore';
 }
 export interface ManufacturingEntity {

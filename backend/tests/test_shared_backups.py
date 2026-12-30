@@ -50,6 +50,58 @@ def backup(client, write_id=None):
     return response.json()["backup"]
 
 
+def test_delegated_admin_can_back_up_but_only_owner_can_preview_or_restore(shared):
+    client, sales, _ = shared
+    account(sales)
+    admin = "delegated@gmail.com"
+    headers = {"X-SalesTrackr-Request": "1"}
+    response = client.put("/api/settings/access", headers=headers, json={
+        "version": 0, "users": [{"email": admin, "roles": ["admin"]}],
+    })
+    assert response.status_code == 200
+    client.cookies.set("trackr-demo-None", admin)
+    row = backup(client)
+    status = client.get("/api/settings/backup-recovery").json()
+    assert status["canBackup"] and not status["canRestore"] and not status["canSchedule"]
+    assert client.get(f"/api/backups/{row['id']}/download").status_code == 200
+    for action in ("inspect", "restore"):
+        path = f"/api/backups/{action}"
+        assert client.post(path, headers=headers, json={"backupId": row["id"]}).status_code == 403
+        upload = {**headers, "Content-Type": "application/zip"}
+        assert client.post(path, headers=upload, content=b"archive").status_code == 403
+    client.cookies.clear()
+    assert client.post("/api/backups/inspect", headers=headers, json={"backupId": row["id"]}).is_success
+
+
+def test_business_restore_does_not_restore_revoked_access_or_remove_new_roles(shared):
+    client, sales, _ = shared
+    account(sales, "Before restore")
+    endpoint = "/api/settings/access"
+    old_user = {"email": "revoked@gmail.com", "roles": ["admin"]}
+    assert client.put(endpoint, headers=headers(sales), json={"users": [old_user]}).is_success
+    row = backup(client)
+    policy = {
+        "version": 1,
+        "roles": [{"id": "sales", "name": "Editors", "permissions": ["sales.update"]}],
+        "users": [{"email": "current@gmail.com", "roles": ["sales"]}],
+    }
+    saved = client.put(endpoint, headers=headers(sales), json=policy)
+    assert saved.is_success
+    account(sales, "After backup")
+    body = {"backupId": row["id"]}
+    preview = client.post("/api/backups/inspect", headers=headers(sales), json=body).json()
+    restored = client.post("/api/backups/restore", headers=headers(sales), json={
+        **body, "previewToken": preview["token"], "confirmation": "RESTORE", "writeId": uuid4().hex,
+    })
+    assert restored.is_success, restored.text
+    assert client.get("/api/accounts").json()["total"] == 1
+    assert client.get(endpoint).json() == saved.json()
+    client.cookies.set("trackr-demo-None", old_user["email"])
+    assert client.get(endpoint).status_code == client.get("/api/accounts").status_code == 403
+    client.cookies.set("trackr-demo-None", "current@gmail.com")
+    assert client.get("/api/me").json()["permissions"] == ["sales.update"]
+
+
 def test_one_backup_contains_both_workspaces_and_does_not_connect_to_drive(shared):
     client, sales, _ = shared
     customer = account(sales, "Shared backup account")

@@ -9,6 +9,7 @@ import { ManufacturingContext, manufacturingApi } from '../manufacturing-api';
 import type { ManufacturingMeta } from '../manufacturing-types';
 import { ManufacturingCleanup } from './manufacturing-cleanup';
 import { ManufacturingSpreadsheet } from './manufacturing-spreadsheet';
+import { AccessPanel } from './access';
 
 const maxArchiveSize = 64 * 1024 * 1024;
 type RestoreAttempt = { writeId: string; preview: BackupPreview; backupId: string; file: File | null };
@@ -71,6 +72,7 @@ export function Settings() {
   const tabs = [
     ['general', 'General'], ['backup', 'Backup and recovery'], ['sales-cleanup', 'Sales record cleanup'],
     ['manufacturing-cleanup', 'Manufacturing record cleanup'], ['spreadsheet', 'Products spreadsheet export'],
+    ['access', 'Roles and permissions'],
   ];
   const selected = params.get('tab') === 'cleanup' ? 'sales-cleanup' : params.get('tab');
   const tab = tabs.some(([id]) => id === selected) ? selected : 'general';
@@ -94,6 +96,7 @@ export function Settings() {
       {tabs.map(([id, label]) => <button key={id} role="tab" id={`${id}-tab`} aria-controls={`${id}-panel`}
         aria-selected={tab === id} onClick={() => setParams({ tab: id })}>{label}</button>)}
     </div>
+    {tab === 'access' && <div role="tabpanel" id="access-panel" aria-labelledby="access-tab"><AccessPanel /></div>}
     {tab === 'sales-cleanup' && <div role="tabpanel" id="sales-cleanup-panel" aria-labelledby="sales-cleanup-tab"><RecordCleanup demo={settings?.mode === 'demo'} /></div>}
     {(tab === 'manufacturing-cleanup' || tab === 'spreadsheet') && <div role="tabpanel" id={`${tab}-panel`} aria-labelledby={`${tab}-tab`}>
       {settings?.manufacturingEnabled ? <ManufacturingSettingsPanel>
@@ -185,7 +188,7 @@ function BackupRecovery({ settings, onSettings }: { settings: BackupSettings; on
     } finally { end(); }
   };
   const saveSchedule = async (weeklyEnabled: boolean) => {
-    if (disabled || !settings.canRestore || locked || !begin('schedule')) return;
+    if (disabled || !settings.canSchedule || locked || !begin('schedule')) return;
     setWeeklyEnabled(weeklyEnabled);
     try {
       const updated = await api<BackupSettings>('/settings/backup-recovery', { method: 'POST', body: JSON.stringify({ weeklyEnabled }) });
@@ -245,7 +248,7 @@ function BackupRecovery({ settings, onSettings }: { settings: BackupSettings; on
   return <div className="backup-settings">
     {demo && <Alert tone="warning">Local simulation only. Backups and restores use local demo data, not real Google Drive. No cloud scheduler is running.</Alert>}
     {disabled && <Alert tone="warning">Firestore migration is not enabled. Backup, scheduling and restore actions are unavailable for this Drive-backed workspace.</Alert>}
-    {!demo && !disabled && !settings.canRestore && <Alert tone="warning">Restore and schedule changes require a recovery administrator. Manual backup and download remain available when permitted.</Alert>}
+    {!disabled && !settings.canRestore && <Alert tone="warning">Only the owner can preview or restore backups. Restore and schedule changes require a recovery administrator. Manual backup and download remain available when permitted.</Alert>}
     {error && <Alert>{error}</Alert>}
     {notice && <Alert tone="success">{notice}</Alert>}
     {(backupUnconfirmed || restoreUnconfirmed) && <Alert tone="warning">The {restoreUnconfirmed ? 'restore' : 'backup'} is unconfirmed. Retry the same operation below. Its operation ID and exact request are retained; do not start a different operation or reload this page.</Alert>}
@@ -271,7 +274,7 @@ function BackupRecovery({ settings, onSettings }: { settings: BackupSettings; on
     <section className="panel details-panel settings-section" aria-label="Weekly backups">
       <h2>Weekly backups</h2>
       <p>Sunday at 02:00 Asia/Kolkata (IST). Keep only the {settings.retention} newest backups in total, including manual, weekly, migration and pre-restore copies. There is no protected exception. With weekly backups only, these cover the last {settings.retention} weeks; additional backups rotate older copies out sooner.</p>
-      <label className="schedule-toggle"><input type="checkbox" checked={weeklyEnabled} disabled={locked || disabled || !settings.canRestore}
+      <label className="schedule-toggle"><input type="checkbox" checked={weeklyEnabled} disabled={locked || disabled || !settings.canSchedule}
         onChange={event => void saveSchedule(event.target.checked)} /><span>Enable weekly backups</span></label>
       <p className="help-text">{demo ? 'This saves a local preference only. No cloud scheduler is running in the demo.'
         : settings.schedule.active ? 'The server reports the weekly scheduler as active.'

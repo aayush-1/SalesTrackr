@@ -1,6 +1,6 @@
 import { StrictMode, useCallback, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useOutletContext, useParams } from 'react-router-dom';
 import {
   ArchiveX, Building2, CheckCheck, CircleDollarSign, ClipboardList, Globe2, LayoutDashboard,
   History, Layers, Leaf, Menu, MessageSquare, MessageSquareText, PackageCheck, PanelLeftClose, Plus, RefreshCw, Settings as SettingsIcon, Truck, Wrench,
@@ -20,7 +20,7 @@ import {
 import { BuildDetail, BuildDirectory } from './pages/producttrackr';
 import { ToolsInventoryPage } from './pages/manufacturing-tools';
 import { ManufacturingRecordDetailPage, ManufacturingRecordsPage, NewManufacturingRecordPage } from './pages/manufacturing-records';
-import { WorkspaceSwitcher } from './workspace-switcher';
+import { availableWorkspaces, DemoIdentity, WorkspaceSwitcher } from './workspace-switcher';
 import { SupplierWorkPage } from './pages/supplier-work';
 import { MachinePartsPage, ModelsPage, PartsHistoryPage } from './pages/sales-parts';
 import { LowStockPage, OrderShortagePage } from './pages/inventory';
@@ -38,13 +38,22 @@ function Shell({ workspace = 'sales' }: { workspace?: 'sales' | 'service' }) {
 }
 function Workspace({ workspace, onRefresh }: { workspace: 'sales' | 'service'; onRefresh: () => void }) {
   const identity = useResource<Me>('/me');
-  const status = useResource<Meta & { error: string | null }>('/status');
   const initialIdentity = useRef<Me | null>(null);
   if (!initialIdentity.current && identity.data) initialIdentity.current = identity.data;
+  const me = identity.data ?? initialIdentity.current;
+  const available = availableWorkspaces(me?.permissions ?? []);
+  const allowed = available.some(item => item.id === workspace);
+  const status = useResource<Meta & { error: string | null }>(allowed ? '/status' : null);
   const workspaceChanged = initialIdentity.current && [identity.data, status.data].some(value =>
     value?.storageBackend === 'firestore' && (initialIdentity.current?.storageBackend !== 'firestore' ||
       initialIdentity.current.generation !== value.generation));
   const [open, setOpen] = useState(false);
+  if (!me) return identity.loading ? <Loading /> : <Alert>{identity.error || 'Workspace identity is unavailable.'}</Alert>;
+  const home = available[0]?.to;
+  if (!home) return <main className="empty"><h1>Access not assigned</h1>
+    <p>Ask an administrator to assign a role to {me.email}.</p>
+    {me.mode === 'demo' && <DemoIdentity email={me.email} />}</main>;
+  if (!allowed) return <Navigate replace to={home} />;
   const service = workspace === 'service';
   const nav = service ? [
     ['/service', 'Overview', LayoutDashboard], ['/service/engineers', 'Engineers', Wrench],
@@ -68,7 +77,7 @@ function Workspace({ workspace, onRefresh }: { workspace: 'sales' | 'service'; o
   ] as const;
   return <div className={`app ${service ? 'service-workspace' : ''} ${open ? 'navigation-open' : ''}`}>
     <aside className={`sidebar ${open ? 'open' : ''}`}>
-      <WorkspaceSwitcher current={workspace} onSwitch={() => setOpen(false)} />
+      <WorkspaceSwitcher current={workspace} permissions={me.permissions} onSwitch={() => setOpen(false)} />
       <button className="mobile-close icon-button" onClick={() => setOpen(false)} aria-label="Close navigation"><PanelLeftClose /></button>
       <div className="workspace-label">{service ? 'YOUR SERVICE WORKSPACE' : 'YOUR SALES WORKSPACE'}</div>
       <nav aria-label={service ? 'Service navigation' : 'Main navigation'}>
@@ -82,22 +91,22 @@ function Workspace({ workspace, onRefresh }: { workspace: 'sales' | 'service'; o
         </>}
       </nav>
       <div className="sidebar-bottom"><div className="avatar">{service ? <Wrench size={17} /> : 'S'}</div><div><strong>{service ? 'Service workspace' : 'Sales workspace'}</strong><small>{identity.data?.mode === 'demo' ? 'Local demo · sample data' : 'Private workspace'}</small></div>
-        <NavLink to="/settings" className="sidebar-settings" aria-label="Settings" title="Settings" onClick={() => setOpen(false)}><SettingsIcon size={17} /></NavLink>
+        {me.isAdmin && <NavLink to="/settings" className="sidebar-settings" aria-label="Settings" title="Settings" onClick={() => setOpen(false)}><SettingsIcon size={17} /></NavLink>}
         <span className="online-dot" />
       </div>
     </aside>
     <div className="workspace">
       <div className="workspace-mobile-header">
         <button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setOpen(true)}><Menu /></button>
-        <WorkspaceSwitcher current={workspace} onSwitch={() => setOpen(false)} />
+        <WorkspaceSwitcher current={workspace} permissions={me.permissions} onSwitch={() => setOpen(false)} />
       </div>
       <main>
         {identity.error && <Alert>{identity.error}</Alert>}
         {status.error && <Alert>Connection check failed: {status.error}</Alert>}
         {status.data?.error && <Alert>{status.data.error} Refresh after resolving the connection problem.</Alert>}
         {workspaceChanged && <Alert>The workspace changed. Reload this page before editing or saving. <button className="text-button" onClick={() => window.location.reload()}>Reload workspace</button></Alert>}
-        {identity.data?.mode === 'demo' && <div className="demo-banner"><span>DEMO WORKSPACE</span>Sample data is saved locally. Google Drive is not connected.</div>}
-        {initialIdentity.current ? <WorkspaceContext.Provider value={initialIdentity.current}><Outlet context={identity.data || initialIdentity.current} /></WorkspaceContext.Provider> : identity.loading ? <Loading /> : <Alert>Workspace identity is unavailable. Refresh this page before continuing.</Alert>}
+        {me.mode === 'demo' && <div className="demo-banner"><span>DEMO WORKSPACE</span>Sample data is saved locally. Google Drive is not connected. <DemoIdentity email={me.email} /></div>}
+        <WorkspaceContext.Provider value={initialIdentity.current}><Outlet context={me} /></WorkspaceContext.Provider>
       </main>
       <footer>{service ? 'ServiceTrackr' : 'SalesTrackr'} <span className="sync-status"><span>{status.data?.syncedAt
         ? `Last synchronized ${new Date(status.data.syncedAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })} IST${status.data.complete ? '' : ' · incomplete'}`
@@ -106,6 +115,16 @@ function Workspace({ workspace, onRefresh }: { workspace: 'sales' | 'service'; o
       </span></footer>
     </div>
   </div>;
+}
+
+function CreateRoutes({ permission }: { permission: string }) {
+  const me = useOutletContext<Me>();
+  return me.permissions.includes(permission) ? <Outlet context={me} /> : <Navigate replace to=".." />;
+}
+
+function AdminRoutes() {
+  const me = useOutletContext<Me>();
+  return me.isAdmin ? <Outlet context={me} /> : <Navigate replace to="/" />;
 }
 
 function LegacySupplierRoute() {
@@ -128,7 +147,9 @@ createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><
     <Route path="engineers" element={<EngineersPage />} />
     <Route path="records" element={<ServiceRecordsPage />} />
     <Route path="records/view/:view" element={<ServiceRecordsPage />} />
-    <Route path="records/new" element={<NewServicePage />} />
+    <Route element={<CreateRoutes permission="service.access" />}>
+      <Route path="records/new" element={<NewServicePage />} />
+    </Route>
     <Route path="records/:id" element={<ServiceDetailPage />} />
     <Route path="next-service" element={<NextServicePage />} />
     <Route path="*" element={<div className="empty"><h1>ServiceTrackr page not found</h1><Link className="button primary" to="/service">Return to ServiceTrackr</Link></div>} />
@@ -157,8 +178,11 @@ createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><
     <Route index element={<DashboardPage />} />
     <Route path="accounts" element={<Accounts key="domestic" />} />
     <Route path="international" element={<Accounts key="international" international />} />
-    <Route path="international/new" element={<AccountForm international />} />
-    <Route path="accounts/new" element={<AccountForm />} />
+    <Route element={<CreateRoutes permission="sales.access" />}>
+      <Route path="international/new" element={<AccountForm international />} />
+      <Route path="accounts/new" element={<AccountForm />} />
+      <Route path="records/new" element={<NewRecordPage />} />
+    </Route>
     <Route path="accounts/:id" element={<AccountDetail />} />
     <Route path="models" element={<ModelsPage />} />
     <Route path="parts-history" element={<PartsHistoryPage />} />
@@ -166,10 +190,11 @@ createRoot(document.getElementById('root')!).render(<StrictMode><BrowserRouter><
     <Route path="order-shortages" element={<OrderShortagePage />} />
     <Route path="records" element={<Records />} />
     <Route path="view/:view" element={<Records />} />
-    <Route path="records/new" element={<NewRecordPage />} />
     <Route path="records/:id" element={<RecordDetail />} />
-    <Route path="conflicts" element={<Conflicts />} />
-    <Route path="settings" element={<Settings />} />
+    <Route element={<AdminRoutes />}>
+      <Route path="conflicts" element={<Conflicts />} />
+      <Route path="settings" element={<Settings />} />
+    </Route>
     <Route path="*" element={<div className="empty"><h1>Page not found</h1><Link className="button primary" to="/"><Plus size={16} />Return to workspace</Link></div>} />
   </Route>
 </Routes></BrowserRouter></StrictMode>);

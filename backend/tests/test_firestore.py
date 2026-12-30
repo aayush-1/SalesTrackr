@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
 
+from backend.app.access import OWNER, AccessStore, Policy
 from backend.app.backups import BACKUP_RETENTION, BackupManager, DriveBackupStore, archive, read_archive
 from backend.app.config import Settings
 from backend.app.domain import STAGES, AccountData, ContactData, Problem, RecordData, Revision, now, today
@@ -72,6 +73,64 @@ def write(client, repo, kind, data, *, current=None, write_id=None, route=None, 
 def account(repo, name="Example"):
     value = raw(data=AccountData(name=name, address="Test city").model_dump(mode="json"))
     return repo.commit(value)["revision"]
+
+
+def test_workspace_access_persists_outside_the_active_dataset(repo, settings):
+    store = AccessStore(replace(settings, mode="production"), repo)
+    initial = store.read()
+    store.save(Policy(users=[{"email": "admin@gmail.com", "roles": ["admin"]}]), OWNER)
+    assert store.read().grants("admin@gmail.com")["isAdmin"]
+    with pytest.raises(Problem, match="Access changed"):
+        store.save(initial, OWNER)
+    store.save(Policy(version=1), OWNER)
+    assert not store.read().grants("admin@gmail.com")["isAdmin"]
+
+
+def test_iap_identity_uses_persisted_roles_and_separate_recovery_authority(repo, settings):
+    scheduler = "scheduler@gmail.com"
+    production = replace(settings, mode="production", recovery_admins=(scheduler,))
+    store = AccessStore(production, repo)
+    store.save(Policy(
+        roles=[{"id": "sales", "name": "Sales", "permissions": ["sales.update"]}],
+        users=[{"email": "field@gmail.com", "roles": ["sales"]},
+               {"email": scheduler, "roles": ["admin"]}],
+    ), OWNER)
+    recovery = BackupManager(repo, production, store=BackupManager(repo, settings).store)
+    with patch("backend.app.main.BackupManager", return_value=recovery), \
+            patch("backend.app.auth._keys.get_signing_key_from_jwt"), \
+            patch("backend.app.auth.jwt.decode") as claims, \
+            TestClient(create_app(production, repo)) as client:
+        client.headers.update({"X-Goog-IAP-JWT-Assertion": "test", "X-SalesTrackr-Request": "1"})
+        client.cookies.set("trackr-demo-None", OWNER)
+        claims.return_value = {"email": "Field@Gmail.com"}
+        assert client.get("/api/me").json()["permissions"] == ["sales.update"]
+        assert client.get("/api/dashboard").is_success
+        assert client.get("/api/settings/access").status_code == 403
+        claims.return_value = {"email": "other@jsd-komor.com"}
+        assert client.get("/api/dashboard").status_code == 403
+        claims.return_value = {"email": scheduler}
+        endpoint = "/api/settings/backup-recovery"
+        status = client.post(endpoint, json={"weeklyEnabled": False}).json()
+        assert status["canSchedule"] and not status["canRestore"] and not status["schedule"]["enabled"]
+        assert client.post("/api/backups/inspect", json={}).status_code == 403
+        claims.return_value = {"email": OWNER.upper()}
+        assert client.get("/api/me").json()["isOwner"]
+        assert not client.get(endpoint).json()["canRestore"]
+        assert client.post(endpoint, json={"weeklyEnabled": True}).status_code == 403
+        assert client.post("/api/backups/inspect", json={}).status_code == 403
+
+
+def test_service_lookup_limits_customer_data(client, repo):
+    account(repo)
+    response = client.put("/api/settings/access", headers=headers(repo), json={
+        "roles": [{"id": "visits", "name": "Visits", "permissions": ["service.access"]}],
+        "users": [{"email": "field@gmail.com", "roles": ["visits"]}],
+    })
+    assert response.is_success
+    client.cookies.set("trackr-demo-None", "field@gmail.com")
+    row = client.get("/api/accounts").json()["items"][0]
+    assert set(row["data"]) == {"name", "machines"}
+    assert client.get(f"/api/entities/account/{row['entityId']}").status_code == 403
 
 
 def test_city_suggestions_read_country_from_older_account_projections():
@@ -740,7 +799,7 @@ def test_selected_restore_retry_confirms_success_even_after_source_backup_rotate
     for _ in range(BACKUP_RETENTION - 1):
         manager.backup(uuid4().hex, "local-demo")
     data, _ = manager.get(saved["id"])
-    preview = manager.inspect(data, "local-demo")
+    preview = manager.inspect(data, client.get("/api/me").json()["email"])
     body = {
         "backupId": saved["id"], "writeId": uuid4().hex,
         "previewToken": preview["token"], "confirmation": "RESTORE",

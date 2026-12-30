@@ -67,7 +67,10 @@ export interface Save<T> extends Detail<T> {
   revisionIsCurrent?: boolean;
   related?: RecordRelations;
 }
-export interface Me extends WorkspaceStorage { email: string; mode: 'demo' | 'production'; today: string; manufacturingEnabled?: boolean }
+export interface Me extends WorkspaceStorage {
+  email: string; mode: 'demo' | 'production'; today: string; manufacturingEnabled?: boolean;
+  isAdmin: boolean; isOwner: boolean; permissions: string[];
+}
 export interface BackupCounts {
   account: number; contact: number; record: number; revisions: number;
   engineer?: number; service_record?: number; service_attachment?: number; service_plan?: number;
@@ -83,7 +86,7 @@ export interface BackupSettings {
   location: string; folderUrl: string | null;
   schedule: { enabled: boolean; active?: boolean; weekday: 'Sunday'; time: '02:00'; timezone: 'Asia/Kolkata' };
   retention: 10; backups: Backup[]; lastBackupAt: string | null; lastError: string | null;
-  canBackup: boolean; canRestore: boolean; generation: string | null;
+  canBackup: boolean; canRestore: boolean; canSchedule: boolean; generation: string | null;
   manufacturingEnabled?: boolean; includesManufacturing?: boolean;
 }
 export interface BackupPreview {

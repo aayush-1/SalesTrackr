@@ -1,10 +1,12 @@
 import { useContext, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import { Download, RefreshCw } from 'lucide-react';
 import { RefreshContext, usePdfDownload, useResource } from '../api';
 import { Alert, Empty, Field, Loading, Modal, PageHeader, SaveButton, TrackedForm, markFormSaved } from '../components';
-import { useManufacturing, useManufacturingResource, useManufacturingSave } from '../manufacturing-api';
+import { ManufacturingContext, useManufacturing, useManufacturingResource, useManufacturingSave } from '../manufacturing-api';
 import type { Product } from '../manufacturing-types';
+import type { Me } from '../types';
+import { canOpen } from '../workspace-switcher';
 
 interface StockRow extends Product {
   requiredQuantity: number; missingQuantity: number;
@@ -14,13 +16,14 @@ interface StockRow extends Product {
 interface StockPage { items: StockRow[]; total: number }
 interface DemandPage { items: { recordId: string; companyName: string; quantity: number }[]; total: number }
 
-function DemandDetails({ product, close }: { product: StockRow; close: () => void }) {
+function DemandDetails({ product, canViewSales, close }: { product: StockRow; canViewSales: boolean; close: () => void }) {
   const [offset, setOffset] = useState(0);
   const resource = useResource<DemandPage>(`/manufacturing/inventory/products/${product.id}/demand?offset=${offset}`);
   return <Modal title={`Sales requiring ${product.name}`} onClose={close}>
     {resource.error && <Alert>{resource.error}</Alert>}{resource.loading && <Loading />}
     {resource.data && <><div className="table-scroll"><table><thead><tr><th>Company</th><th>Required quantity</th></tr></thead><tbody>
-      {resource.data.items.map(row => <tr key={row.recordId}><td><Link to={`/records/${row.recordId}`}>{row.companyName}</Link></td><td>{row.quantity}</td></tr>)}
+      {resource.data.items.map(row => <tr key={row.recordId}><td>{canViewSales
+        ? <Link to={`/records/${row.recordId}`}>{row.companyName}</Link> : row.companyName}</td><td>{row.quantity}</td></tr>)}
     </tbody></table></div><div className="pagination"><span>{resource.data.total} sales records</span><button disabled={!offset} onClick={() => setOffset(offset - 50)}>Previous</button><button disabled={offset + 50 >= resource.data!.total} onClick={() => setOffset(offset + 50)}>Next</button></div></>}
   </Modal>;
 }
@@ -30,6 +33,10 @@ function StockReport({ resource, shortages, offset, setOffset, refresh }: {
   shortages: boolean; offset: number; setOffset: (offset: number) => void; refresh: () => void;
 }) {
   const [demand, setDemand] = useState<StockRow | null>(null);
+  const sales = useOutletContext<Me | null>();
+  const manufacturing = useContext(ManufacturingContext);
+  const permissions = manufacturing?.meta.permissions ?? sales?.permissions ?? [];
+  const canManufacture = canOpen(permissions, 'manufacturing');
   const title = shortages ? 'Order in hand shortage' : 'Low stock';
   const pdf = usePdfDownload(`/manufacturing/inventory/${shortages ? 'order-shortages' : 'low-stock'}/pdf`,
     shortages ? 'order-in-hand-shortage.pdf' : 'low-stock.pdf');
@@ -41,17 +48,22 @@ function StockReport({ resource, shortages, offset, setOffset, refresh }: {
     {resource.data && <section className="panel details-panel">{!resource.data.items.length
       ? <Empty title={shortages ? 'No order shortages' : 'No low-stock products'} text={shortages ? 'Current stock covers the recorded requirements.' : 'Configured products are at or above their minimum quantity.'} />
       : <div className="table-scroll"><table aria-label={title}><thead><tr><th>Product</th><th>{shortages ? 'Required quantity' : 'Minimum quantity'}</th><th>In stock</th><th>Short by</th>{shortages && <th>Sales records</th>}<th>Manufacturing</th></tr></thead><tbody>
-        {resource.data.items.map(product => <tr key={product.id}><td><Link to={`/manufacturing/products/${product.id}`}>{product.name}</Link><span className="cell-sub">{product.partNumber}</span></td>
+        {resource.data.items.map(product => <tr key={product.id}><td>{canManufacture
+          ? <Link to={`/manufacturing/products/${product.id}`}>{product.name}</Link> : product.name}<span className="cell-sub">{product.partNumber}</span></td>
           <td>{shortages ? product.requiredQuantity : product.minimumStockQuantity}</td><td>{product.stockQuantity}</td><td><strong>{product.missingQuantity}</strong></td>
           {shortages && <td><button className="text-button" onClick={() => setDemand(product)}>{product.salesCount} sales records</button></td>}
-          <td>{product.stepIds.length ? <Link className="button" to={`/manufacturing/records/new?productId=${product.id}&quantity=${product.missingQuantity}`}>Create manufacturing record</Link>
-            : <Link className="button" to={`/manufacturing/products/${product.id}`}>Set up process</Link>}
-            {product.openJobCount > 0 && <div className="cell-sub">{product.openJobCount} open jobs{product.openJobs.map(job => <Link className="cell-sub" key={job.id} to={`/manufacturing/records/${job.id}`}>{job.number} / {job.quantity ?? 'Quantity not recorded'}</Link>)}</div>}</td>
+          <td>{permissions.includes('product.access') && (product.stepIds.length ? <Link className="button" to={`/manufacturing/records/new?productId=${product.id}&quantity=${product.missingQuantity}`}>Create manufacturing record</Link>
+            : <Link className="button" to={`/manufacturing/products/${product.id}`}>Set up process</Link>)}
+            {(product.openJobCount > 0 || !canManufacture) && <div className="cell-sub">{product.openJobCount} open jobs{product.openJobs.map(job => {
+              const label = `${job.number} / ${job.quantity ?? 'Quantity not recorded'}`;
+              return canManufacture ? <Link className="cell-sub" key={job.id} to={`/manufacturing/records/${job.id}`}>{label}</Link>
+                : <span className="cell-sub" key={job.id}>{label}</span>;
+            })}</div>}</td>
         </tr>)}
       </tbody></table></div>}
       <div className="pagination"><span>{resource.data.total} products</span><div><button disabled={!offset} onClick={() => setOffset(offset - 50)}>Previous</button><button disabled={offset + 50 >= resource.data.total} onClick={() => setOffset(offset + 50)}>Next</button></div></div>
     </section>}
-    {demand && <DemandDetails product={demand} close={() => setDemand(null)} />}
+    {demand && <DemandDetails product={demand} canViewSales={canOpen(permissions, 'sales')} close={() => setDemand(null)} />}
   </>;
 }
 

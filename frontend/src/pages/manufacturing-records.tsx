@@ -1,7 +1,7 @@
 import { ArrowRight, Check, ChevronLeft, ChevronRight, Lock, Plus, RefreshCw, Search } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Back, Empty, Field, Loading, markFormSaved, Modal, PageHeader, SaveButton, TrackedForm } from '../components';
 import { useManufacturing, useManufacturingDirectory, useManufacturingResource, useManufacturingSave } from '../manufacturing-api';
 import type {
@@ -49,6 +49,7 @@ function RecordTable({ records }: { records: ManufacturingRecordSummary[] }) {
   </tr>)}</tbody></table></div>;
 }
 export function ConnectedManufacturingRecords({ productId, supplierId, overview = false }: { productId?: string; supplierId?: string; overview?: boolean }) {
+  const fullAccess = useManufacturing().meta.permissions.includes('product.access');
   const query = new URLSearchParams({ view: productId ? 'all' : 'active', ...(productId ? { productId } : {}), ...(supplierId ? { supplierId } : {}) });
   const resource = useManufacturingResource<ManufacturingRecordPage>(`/records?${query}&limit=5`);
   const title = productId ? 'Manufacturing records' : overview ? 'Current work' : 'Current manufacturing work';
@@ -57,8 +58,8 @@ export function ConnectedManufacturingRecords({ productId, supplierId, overview 
     {resource.error && <Alert>{resource.error}</Alert>}
     {resource.loading ? <Loading /> : resource.data && (resource.data.items.length ? <RecordTable records={resource.data.items} />
       : <Empty title={productId ? 'No manufacturing records yet' : 'No work in process'}
-        text={productId ? 'Start a record to track a real job through a copy of this process.' : 'New jobs will appear here once a manufacturing record is created.'}
-        action={!supplierId && <Link className="button" to={`/manufacturing/records/new${productId ? `?productId=${productId}` : ''}`}><Plus size={15} />New manufacturing record</Link>} />)}
+        text={productId && fullAccess ? 'Start a record to track a real job through a copy of this process.' : 'New jobs will appear here once a manufacturing record is created.'}
+        action={fullAccess && !supplierId && <Link className="button" to={`/manufacturing/records/new${productId ? `?productId=${productId}` : ''}`}><Plus size={15} />New manufacturing record</Link>} />)}
   </section>;
 }
 
@@ -66,7 +67,8 @@ export function ManufacturingRecordsPage() {
   const [params, setParams] = useSearchParams();
   const pendingParams = useRef(params);
   useEffect(() => { pendingParams.current = params; }, [params]);
-  const { refresh } = useManufacturing();
+  const { refresh, meta } = useManufacturing();
+  const fullAccess = meta.permissions.includes('product.access');
   const rawView = params.get('view') as ManufacturingRecordView;
   const view = views.includes(rawView) ? rawView : 'active';
   const offset = Math.max(0, Math.floor(Number(params.get('offset')) || 0));
@@ -83,7 +85,7 @@ export function ManufacturingRecordsPage() {
   };
   return <>
     <PageHeader eyebrow="PRODUCTTRACKR / EXECUTION" title="Manufacturing records" description="One record per job. Know the current operation, who is responsible, and what comes next."
-      action={<Link className="button primary" to="/manufacturing/records/new"><Plus size={16} />New manufacturing record</Link>} />
+      action={fullAccess && <Link className="button primary" to="/manufacturing/records/new"><Plus size={16} />New manufacturing record</Link>} />
     <section className="panel bt-directory">
       <div className="bt-record-views" role="group" aria-label="Record views">{views.map(item =>
         <button key={item} aria-pressed={view === item} onClick={() => change('view', item)}>{labels[item]}</button>)}</div>
@@ -100,7 +102,7 @@ export function ManufacturingRecordsPage() {
       </div>
       {(resource.error || products.error || operations.error || suppliers.error) && <Alert>{resource.error || products.error || operations.error || suppliers.error}</Alert>}
       {resource.loading ? <Loading /> : resource.data && (resource.data.items.length ? <RecordTable records={resource.data.items} />
-        : <Empty title="No manufacturing records in this view" text="Create a job from a saved Product process, or try another view or filter." />)}
+        : <Empty title="No manufacturing records in this view" text={fullAccess ? 'Create a job from a saved Product process, or try another view or filter.' : 'Try another view or filter.'} />)}
       {resource.data && <div className="bt-pagination"><span>{resource.data.total} manufacturing records</span><div>
         <button className="icon-button" aria-label="Previous record page" disabled={!offset} onClick={() => change('offset', String(Math.max(0, offset - 50)))}><ChevronLeft size={17} /></button>
         <button className="icon-button" aria-label="Next record page" disabled={offset + 50 >= resource.data.total} onClick={() => change('offset', String(offset + 50))}><ChevronRight size={17} /></button>
@@ -110,6 +112,10 @@ export function ManufacturingRecordsPage() {
 }
 
 export function NewManufacturingRecordPage() {
+  return useManufacturing().meta.permissions.includes('product.access') ? <NewManufacturingRecordForm /> : <Navigate replace to="/manufacturing/records" />;
+}
+
+function NewManufacturingRecordForm() {
   const [params] = useSearchParams();
   const [productId, setProduct] = useState(params.get('productId') || '');
   const [notes, setNotes] = useState('');
@@ -273,7 +279,8 @@ function RecordHistory({ recordId }: { recordId: string }) {
 
 function RecordDetailContent({ detail, error, refreshing }: { detail: ManufacturingRecordDetail; error: string; refreshing: boolean }) {
   const { record } = detail;
-  const { refresh } = useManufacturing();
+  const { refresh, meta } = useManufacturing();
+  const fullAccess = meta.permissions.includes('product.access');
   const [dialog, setDialog] = useState<{ action: ManufacturingRecordAction; detail: ManufacturingRecordDetail; undoStep: ManufacturingWorkStep | null } | null>(null);
   const [addingSupplier, setAddingSupplier] = useState(false);
   const current = record.currentIndex === null ? null : record.operations[record.currentIndex];
@@ -313,9 +320,9 @@ function RecordDetailContent({ detail, error, refreshing }: { detail: Manufactur
           <h2>{current?.name || 'All operations complete'}</h2><Status status={record.status} />
           {current?.assignment ? <Responsibility assignment={current.assignment} /> : record.status === 'ready' && <p>No supplier has started this operation.</p>}
           {detail.removedSourceStep && <><Alert tone="warning">This operation was removed from the product. This record keeps its original route and retained supplier choices.</Alert>
-            <button className="button full" disabled={refreshing} onClick={() => setAddingSupplier(true)}>Add supplier for existing records</button></>}
+            {fullAccess && <button className="button full" disabled={refreshing} onClick={() => setAddingSupplier(true)}>Add supplier for existing records</button>}</>}
           {record.status === 'ready' && <>
-            {(detail.eligibilityError || !detail.eligibleSuppliers.length) && <Alert tone="warning">{detail.eligibilityError || 'No suppliers are linked to this source operation yet.'} {detail.removedSourceStep ? 'Use Add supplier for existing records to continue.' : <>Add a supplier in the <Link to={`${productLink(record.productId)}#step-${current!.sourceStepId}`}>Product process</Link>, then refresh this record.</>}</Alert>}
+            {(detail.eligibilityError || !detail.eligibleSuppliers.length) && <Alert tone="warning">{detail.eligibilityError || 'No suppliers are linked to this source operation yet.'} {!fullAccess ? 'Ask someone with full ProductTrackr access to link a supplier.' : detail.removedSourceStep ? 'Use Add supplier for existing records to continue.' : <>Add a supplier in the <Link to={`${productLink(record.productId)}#step-${current!.sourceStepId}`}>Product process</Link>, then refresh this record.</>}</Alert>}
             <button className="button primary full" disabled={refreshing || !!detail.eligibilityError || !detail.eligibleSuppliers.length} onClick={() => open('assign')}>Assign & start<ArrowRight size={15} /></button>
           </>}
           {record.status === 'in_progress' && <div className="bt-current-actions"><button className="button primary full" disabled={refreshing} onClick={() => open('complete')}><Check size={16} />Complete operation</button>
@@ -336,7 +343,7 @@ function RecordDetailContent({ detail, error, refreshing }: { detail: Manufactur
     <RecordHistory recordId={record.id} />
     {dialog && <RecordActionForm detail={dialog.detail} action={dialog.action} undoStep={dialog.undoStep}
       onClose={() => setDialog(null)} onSaved={() => { setDialog(null); refresh(); }} />}
-    {addingSupplier && detail.removedSourceStep && <AssignmentEditor step={detail.removedSourceStep} onClose={() => setAddingSupplier(false)} />}
+    {fullAccess && addingSupplier && detail.removedSourceStep && <AssignmentEditor step={detail.removedSourceStep} onClose={() => setAddingSupplier(false)} />}
   </>;
 }
 

@@ -63,6 +63,30 @@ def manual_plan(client, repo, account_id, machine_id=None, current=None, **value
     return response.json()["revision"], body
 
 
+def test_updates_only_can_change_existing_plans_but_not_schedule_through_visits(client, repo):
+    visit = service(client, repo, assigned=[engineer(client, repo)])
+    account = visit["data"]["accountId"]
+    plan, _ = manual_plan(client, repo, account)
+    assert client.put("/api/settings/access", headers=headers(repo), json={
+        "roles": [{"id": "updates", "name": "Updates", "permissions": ["service.update"]}],
+        "users": [{"email": "visits@gmail.com", "roles": ["updates"]}],
+    }).is_success
+    client.cookies.set("trackr-demo-None", "visits@gmail.com")
+    revised, _ = manual_plan(client, repo, account, current=plan, suggestion="Check filters")
+    assert revised["data"]["suggestion"] == "Check filters"
+    status = f"/next-service/{plan['entityId']}/status"
+    cancelled = save(client, repo, status, {"status": "cancelled", "reason": "Reschedule"}, revised)
+    assert save(client, repo, status, {"status": "scheduled"}, cancelled)["data"]["active"]
+    visit = stage(client, repo, visit, "in_progress")
+    path = f"/service-records/{visit['entityId']}"
+    data = {"status": "completed", "activities": "Checked", "nextServiceOn": "2035-01-02"}
+    save(client, repo, path + "/stage", data, visit, expected=403)
+    visit = stage(client, repo, visit, "completed", activities="Checked")
+    fields = {key: value for key, value in visit["data"].items() if key in ServiceFields.model_fields}
+    save(client, repo, path, {**fields, "nextServiceOn": "2035-01-02"}, visit, "PATCH", expected=403)
+    assert edit(client, repo, visit, activities="Updated")["data"]["activities"] == "Updated"
+
+
 def test_manual_plan_without_visit_edit_remove_retry_and_stale_save(client, repo):
     account = save(client, repo, "/accounts", {"name": "Manual planning customer"})
     dashboard = repo.control["dashboard"]

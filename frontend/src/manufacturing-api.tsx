@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { fetchApi } from './api';
 import type { Directory, ManufacturingMeta, ManufacturingPage, Master } from './manufacturing-types';
 
 export const ManufacturingContext = createContext<{
@@ -22,7 +23,7 @@ export async function manufacturingApi<T>(path: string, options: RequestInit = {
     headers.set('X-ProductTrackr-Generation', meta.generation);
   }
   try {
-    const response = await fetch(`/api/manufacturing${path}`, { ...options, headers });
+    const response = await fetchApi(`/manufacturing${path}`, { ...options, headers });
     const result = await response.json();
     if (!result || typeof result !== 'object') throw new Error('Invalid response');
     if (!response.ok) throw new ManufacturingError(result.error?.message || 'Request failed.', response.status, result.error?.code);

@@ -21,7 +21,7 @@ export function DashboardPage() {
   return <>
     <PageHeader eyebrow={me ? formatDate(me.today).toUpperCase() : 'YOUR WORKSPACE'} title="A clear view of your sales."
       description="From the first enquiry to the final payment. Keep every next step in sight."
-      action={<Link className="button primary" to="/records/new"><Plus size={17} />New sales record</Link>} />
+      action={me?.permissions.includes('sales.access') && <Link className="button primary" to="/records/new"><Plus size={17} />New sales record</Link>} />
     {error && <Alert>{error}</Alert>}{loading && <Loading />}
     {data && <>
       <Completeness meta={data} />
@@ -37,7 +37,7 @@ export function DashboardPage() {
     <section className="panel"><div className="section-heading"><div><h2>Latest enquiries</h2><p>A quick look at your most recently acquired leads.</p></div><Link to="/records">All records <ArrowRight size={15} /></Link></div>
       {recent.error && <Alert>{recent.error}</Alert>}
       {recent.loading ? <Loading /> : recent.data?.items.length ? <RecordTable rows={recent.data.items} /> : !recent.error &&
-        <Empty title="Your next opportunity starts here" text="Create an account, then add your first sales record." action={<Link className="button primary" to="/records/new">Create a sales record</Link>} />}
+        <Empty title="Your next opportunity starts here" text="Create an account, then add your first sales record." action={me?.permissions.includes('sales.access') && <Link className="button primary" to="/records/new">Create a sales record</Link>} />}
     </section>
   </>;
 }
@@ -88,7 +88,7 @@ export function RecordList({ view = 'all', accountId }: { view?: string; account
   return <>
     {!accountId && <PageHeader eyebrow="SALES WORKSPACE" title={spec.title} description={spec.description}
       action={<div className="actions">{view === 'orders' && <button className="button" disabled={!dateReady || !data?.complete || loading || !!error || pdf.busy} onClick={pdf.download}><Download size={16} />{pdf.busy ? 'Creating PDF...' : 'Create PDF'}</button>}
-        <Link className="button primary" to="/records/new"><Plus size={16} />New sales record</Link></div>} />}
+        {me?.permissions.includes('sales.access') && <Link className="button primary" to="/records/new"><Plus size={16} />New sales record</Link>}</div>} />}
     {dateReady && data && <Completeness meta={data} />}
     <section className="panel">
       <fieldset className="report-filters" disabled={pdf.busy}><div className="filters">

@@ -42,13 +42,14 @@ const newId = () => crypto.randomUUID().replaceAll('-', '');
 const productOrder = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
 
 export function ModelsPage() {
+  const fullAccess = useOutletContext<Me>().permissions.includes('sales.access');
   const models = useDirectory<Revision<MachineModel>>('/models');
   const [editing, setEditing] = useState<Revision<MachineModel> | 'new' | null>(null);
   return <><PageHeader eyebrow="SALES DIRECTORY" title="Models" description="Machine models used by your customers and spare parts."
-    action={<button className="button primary" onClick={() => setEditing('new')}><Plus size={16} />New model</button>} />
+    action={fullAccess && <button className="button primary" onClick={() => setEditing('new')}><Plus size={16} />New model</button>} />
     {models.error && <Alert>{models.error}</Alert>}{models.loading && <Loading />}
     {!models.loading && !models.error && <section className="panel details-panel">{!models.items.length ? <Empty title="No models yet" text="Add a machine model to connect customer machines and compatible products." />
-      : <table aria-label="Models"><thead><tr><th>Model</th><th>Actions</th></tr></thead><tbody>{models.items.map(row => <tr key={row.entityId}><td>{row.data.name}</td><td><button className="text-button" onClick={() => setEditing(row)}><Pencil size={14} />Edit {row.data.name}</button></td></tr>)}</tbody></table>}</section>}
+      : <table aria-label="Models"><thead><tr><th>Model</th><th>Actions</th></tr></thead><tbody>{models.items.map(row => <tr key={row.entityId}><td>{row.data.name}</td><td>{fullAccess && <button className="text-button" onClick={() => setEditing(row)}><Pencil size={14} />Edit {row.data.name}</button>}</td></tr>)}</tbody></table>}</section>}
     {editing && <ModelEditor key={editing === 'new' ? 'new' : editing.id} row={editing === 'new' ? undefined : editing} close={() => setEditing(null)} />}
   </>;
 }
@@ -63,12 +64,13 @@ function ModelEditor({ row, close }: { row?: Revision<MachineModel>; close: () =
 }
 
 export function AccountMachines({ account }: { account: Revision<Account> }) {
+  const fullAccess = useOutletContext<Me>().permissions.includes('sales.access');
   const models = useDirectory<Revision<MachineModel>>('/models');
   const [editing, setEditing] = useState<AccountMachine | 'new' | null>(null);
-  return <section className="panel details-panel machine-panel"><div className="section-heading compact"><h2>Machines</h2><button className="text-button" onClick={() => setEditing('new')}><Plus size={15} />Add machine</button></div>
+  return <section className="panel details-panel machine-panel"><div className="section-heading compact"><h2>Machines</h2>{fullAccess && <button className="text-button" onClick={() => setEditing('new')}><Plus size={15} />Add machine</button>}</div>
     {models.error && <Alert>{models.error}</Alert>}
     {!account.data.machines?.length ? <p className="muted">No machines added.</p> : <div className="table-scroll"><table aria-label="Account machines"><thead><tr><th>Machine</th><th>Model</th><th>Serial number</th><th>Year</th><th>Actions</th></tr></thead><tbody>
-      {account.data.machines.map(machine => <tr key={machine.id}><td>{machine.name}</td><td>{models.items.find(m => m.entityId === machine.modelId)?.data.name || 'Loading model...'}</td><td>{machine.serialNumber || 'Not added'}</td><td>{machine.manufacturingYear || 'Not added'}</td><td><button className="text-button" onClick={() => setEditing(machine)}>Edit machine</button></td></tr>)}
+      {account.data.machines.map(machine => <tr key={machine.id}><td>{machine.name}</td><td>{models.items.find(m => m.entityId === machine.modelId)?.data.name || 'Loading model...'}</td><td>{machine.serialNumber || 'Not added'}</td><td>{machine.manufacturingYear || 'Not added'}</td><td>{fullAccess && <button className="text-button" onClick={() => setEditing(machine)}>Edit machine</button>}</td></tr>)}
     </tbody></table></div>}
     {editing && <MachineEditor key={`${account.id}-${editing === 'new' ? 'new' : editing.id}`} account={account} machine={editing === 'new' ? undefined : editing} models={models.items} close={() => setEditing(null)} />}
   </section>;
@@ -203,6 +205,7 @@ function VoidForm({ row, close }: { row: Revision<SentPart>; close: () => void }
 }
 
 export function PartsHistoryPage() {
+  const fullAccess = useOutletContext<Me>().permissions.includes('sales.access');
   const [params, setParams] = useSearchParams();
   const [account, setAccount] = useState(params.get('accountId') || '');
   const [machine, setMachine] = useState('');
@@ -217,7 +220,7 @@ export function PartsHistoryPage() {
   const pdf = usePdfDownload(`/parts/history/pdf?${pdfQuery}`, 'sales-history.pdf');
   return <><PageHeader eyebrow="SALES WORKSPACE" title="Sales History" description="Delivered parts, including past deliveries added separately."
     action={<div className="actions"><button className="button" disabled={!history.data || history.loading || !!history.error || !!accounts.error || pdf.busy} onClick={pdf.download}><Download size={16} />{pdf.busy ? 'Creating PDF...' : 'Create PDF'}</button>
-      <button className="button primary" disabled={pdf.busy} onClick={() => setAction({ kind: 'new' })}><Plus size={16} />Add past delivery</button></div>} />
+      {fullAccess && <button className="button primary" disabled={pdf.busy} onClick={() => setAction({ kind: 'new' })}><Plus size={16} />Add past delivery</button>}</div>} />
     <section className="panel details-panel"><fieldset className="report-filters" disabled={pdf.busy}><div className="delivery-filters">
       <Field label="Account"><select value={account} onChange={event => { setAccount(event.target.value); setMachine(''); setOffset(0); setParams(event.target.value ? { accountId: event.target.value } : {}); }}><option value="">All accounts</option>{accounts.items.map(a => <option key={a.entityId} value={a.entityId}>{a.data.name}</option>)}</select></Field>
       <Field label="Machine"><select value={machine} disabled={!account} onChange={event => { setMachine(event.target.value); setOffset(0); }}><option value="">All machines</option><option value="unassigned">Machine not specified</option>{machines.map(m => <option key={m.id} value={m.id}>{machineLabel(m)}</option>)}</select></Field>
@@ -229,7 +232,7 @@ export function PartsHistoryPage() {
           <td>{row.data.quantity ?? 'Not recorded'}</td><td>{row.data.source === 'sale' ? row.sourceRecordAvailable
             ? <Link to={`/records/${row.data.sourceRecordId}`}>Sales record</Link>
             : <span title={`Record ${row.data.sourceRecordId}`}>Deleted sales record</span> : 'Manual'}</td>
-          <td><div className="actions"><button className="text-button" onClick={() => setAction({ kind: 'audit', row })}><History size={14} />History</button>{row.data.source === 'manual' && row.data.active && <><button className="text-button" onClick={() => setAction({ kind: 'edit', row })}>Correct</button><button className="text-button danger" onClick={() => setAction({ kind: 'void', row })}>Void</button></>}</div></td></tr>)}
+          <td><div className="actions"><button className="text-button" onClick={() => setAction({ kind: 'audit', row })}><History size={14} />History</button>{fullAccess && row.data.source === 'manual' && row.data.active && <><button className="text-button" onClick={() => setAction({ kind: 'edit', row })}>Correct</button><button className="text-button danger" onClick={() => setAction({ kind: 'void', row })}>Void</button></>}</div></td></tr>)}
       </tbody></table></div>)}
       {history.data && <div className="pagination"><span>{history.data.total} deliveries</span><div><button disabled={!offset} onClick={() => setOffset(offset - 50)}>Previous</button><button disabled={offset + 50 >= history.data.total} onClick={() => setOffset(offset + 50)}>Next</button></div></div>}
     </section>

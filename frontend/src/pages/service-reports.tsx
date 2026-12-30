@@ -1,12 +1,14 @@
 import { useContext, useRef, useState } from 'react';
-import { api, ApiError, generationHeaders, RefreshContext, useFormWorkspace, useResource, useSave } from '../api';
+import { api, ApiError, fetchApi, generationHeaders, RefreshContext, useFormWorkspace, useResource, useSave } from '../api';
 import { Alert, Field, Loading, Modal, SaveButton, TrackedForm, markFormSaved } from '../components';
-import type { Page, Revision, Save } from '../types';
+import { useOutletContext } from 'react-router-dom';
+import type { Me, Page, Revision, Save } from '../types';
 import { formatDate } from '../types';
 import type { ServiceAttachment, ServiceRecord, ServiceUpload } from '../service-types';
 import { ServicePagination } from './services';
 
 export function ServiceReports({ row }: { row: Revision<ServiceRecord> }) {
+  const fullAccess = useOutletContext<Me>().permissions.includes('service.access');
   const base = `/service-records/${row.entityId}`;
   const [withdrawn, setWithdrawn] = useState(false), [offset, setOffset] = useState(0);
   const reports = useResource<Page<ServiceAttachment>>(`${base}/attachments?includeWithdrawn=${withdrawn}&offset=${offset}`);
@@ -49,7 +51,7 @@ export function ServiceReports({ row }: { row: Revision<ServiceRecord> }) {
   const download = async (attachment: Revision<ServiceAttachment>) => {
     setError('');
     try {
-      const response = await fetch(`/api${base}/attachments/${attachment.entityId}/download`);
+      const response = await fetchApi(`${base}/attachments/${attachment.entityId}/download`);
       if (!response.ok) throw new Error((await response.json()).error?.message || 'Download unavailable.');
       if (!response.headers.get('Content-Disposition')?.startsWith('attachment;')) throw new Error('Sign in again before downloading.');
       const url = URL.createObjectURL(await response.blob()), anchor = document.createElement('a');
@@ -58,7 +60,7 @@ export function ServiceReports({ row }: { row: Revision<ServiceRecord> }) {
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'Download failed.'); }
   };
   return <section className="panel details-panel"><h2>Service reports</h2><p>20 MB limit</p>
-    {!row.data.discarded && <TrackedForm onSubmit={event => { event.preventDefault(); void upload(); }}>
+    {fullAccess && !row.data.discarded && <TrackedForm onSubmit={event => { event.preventDefault(); void upload(); }}>
       <Field label="Upload service report" hint="The first prepared upload fixes this record's machine, even while the upload is pending."><input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx" disabled={!!busy || !!ticket.current} onChange={event => {
         const selected = event.target.files?.[0]; setError(''); setFile(null);
         if (selected && (!/\.(pdf|jpe?g|png|docx|xlsx)$/i.test(selected.name) || selected.size > 20 * 1024 * 1024 || !selected.size)) {
@@ -78,7 +80,7 @@ export function ServiceReports({ row }: { row: Revision<ServiceRecord> }) {
       <td>{formatDate(attachment.data.uploadedAt)}<small className="cell-sub">{attachment.data.uploadedBy}</small></td><td>{attachment.data.active ? 'Attached' : `Withdrawn: ${attachment.data.withdrawalReason}`}</td>
       <td><div className="actions"><button className="text-button" onClick={() => void download(attachment)}>Download {attachment.data.originalName}</button>
         {attachment.data.driveUrl && <a href={attachment.data.driveUrl} target="_blank" rel="noreferrer">Open in Drive</a>}{attachment.data.folderUrl && <a href={attachment.data.folderUrl} target="_blank" rel="noreferrer">Open folder</a>}
-        {attachment.data.active && !row.data.discarded && <button className="text-button" disabled={!!busy} onClick={() => setWithdrawing(attachment)}>Withdraw</button>}</div></td>
+        {fullAccess && attachment.data.active && !row.data.discarded && <button className="text-button" disabled={!!busy} onClick={() => setWithdrawing(attachment)}>Withdraw</button>}</div></td>
     </tr>)}</tbody></table></div>}<ServicePagination offset={offset} total={reports.data.total} change={setOffset} /></>}
     {withdrawing && <WithdrawReport row={withdrawing} close={() => setWithdrawing(null)} />}
   </section>;

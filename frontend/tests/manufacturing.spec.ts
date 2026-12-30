@@ -4,6 +4,7 @@ import { expect, test } from '@playwright/test';
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/manufacturing/**', route => route.fulfill({ json: {
     workspaceId: 'layout-fixture', generation: 'layout-generation', mode: 'demo', storageBackend: 'firestore',
+    email: 'owner@example.test', isAdmin: true, permissions: ['sales.access', 'service.access', 'product.access'],
     items: [], total: 0, supplierCount: 0, jobCount: 0, counts: { active: 0, all: 0, ready: 0, in_progress: 0, completed: 0, cancelled: 0 },
     provider: 'local', retention: 10, location: 'Local simulated ProductTrackr backup folder',
     backups: [], canBackup: true, canRestore: true, lastBackupAt: null, lastError: null,
@@ -40,7 +41,8 @@ test('ProductTrackr directories stay separate and both apps share Settings', asy
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByRole('tab', { name: 'General', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab')).toHaveCount(5);
+  await expect(page.getByRole('tab')).toHaveCount(6);
+  await expect(page.getByRole('tab', { name: 'Roles and permissions' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Sales record cleanup', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: 'Backup and recovery', exact: true }).click();
   await page.reload();

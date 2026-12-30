@@ -4,6 +4,7 @@ from datetime import date
 
 from fastapi import APIRouter, Query, Request
 
+from .access import SERVICE, customer_lookup
 from .domain import (
     DiscardChange,
     Identifier,
@@ -285,12 +286,26 @@ def service_router(repo, settings, mutate):
                            "engineerType": row["data"]["engineerType"]} for row in engineers],
         })
 
+    def check_schedule(request, old, values):
+        # Completing a visit with a next date creates a separate service plan.
+        day = values.get("nextServiceOn")
+        if SERVICE not in request.state.grants["permissions"] and (
+            str(day) != str(old.get("nextServiceOn"))
+            or (day and values["status"] == "completed" and old["status"] != "completed")
+        ):
+            raise Problem("Scheduling requires full ServiceTrackr access.", 403, "service_schedule")
+
     @router.patch("/service-records/{entity_id}")
     def edit(entity_id: Identifier, body: Write[ServiceFields], request: Request):
         ready()
         check_id(entity_id, body)
-        return mutate("service_record", body, "edit_service", request,
-                      lambda old: service_data({**old, **body.data.model_dump()}))
+
+        def transform(old):
+            values = {**old, **body.data.model_dump()}
+            check_schedule(request, old, values)
+            return service_data(values)
+
+        return mutate("service_record", body, "edit_service", request, transform)
 
     @router.post("/service-records/{entity_id}/stage")
     def stage(entity_id: Identifier, body: Write[ServiceStageChange], request: Request):
@@ -315,6 +330,7 @@ def service_router(repo, settings, mutate):
                 values["finishedOn"] = (body.data.finishedOn or old["finishedOn"] or today()
                                         if target == "completed" else None)
                 values["completedAt"] = ((old["completedAt"] or now()) if target == "completed" else None)
+            check_schedule(request, old, values)
             return ServiceData.model_validate(values)
 
         return mutate("service_record", body, "service_stage", request, transform)
@@ -329,13 +345,15 @@ def service_router(repo, settings, mutate):
                       }))
 
     @router.get("/service-records/{entity_id}/detail")
-    def detail(entity_id: Identifier):
+    def detail(entity_id: Identifier, request: Request):
         with repo.lock:
             ready()
             row = repo.current(entity_id, "service_record")
             related = {"account": None, "engineers": [], "errors": []}
             try:
-                related["account"] = repo.current(row["data"]["accountId"], "account")
+                related["account"] = customer_lookup(
+                    repo.current(row["data"]["accountId"], "account"), request.state.grants,
+                )
             except Problem as error:
                 related["errors"].append(error.message)
             for key in row["data"]["engineerIds"]:

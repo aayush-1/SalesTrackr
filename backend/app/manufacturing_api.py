@@ -59,8 +59,8 @@ def manufacturing_router(settings, shared_recovery):
     router.include_router(inventory_router(repo))
 
     @router.get("/meta")
-    def metadata():
-        return repo().meta()
+    def metadata(request: Request):
+        return {**repo().meta(), "email": request.state.actor, **request.state.grants}
 
     @router.get("/{kind}")
     def listing(
