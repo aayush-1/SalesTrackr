@@ -371,8 +371,8 @@ difference, including completed jobs. Undoing completion reverses the credit and
 would make stock negative. Cleanup preserves credited output, source positions, and movement audit.
 Product stock uses a dedicated versioned command, not ordinary metadata edits.
 
-Indexed product projections maintain combined open demand, low-stock status, and shortages.
-Demand includes non-discarded New lead/Follow-up/Order in hand sources and excludes sent sources;
+The Order in hand report sums inventory sources for the current SalesTrackr orders view,
+not the stored open demand across all pre-dispatch stages. It excludes discarded records;
 shortage is `max(demand - stock, 0)`. Low stock is strictly `stock < minimum`. Manufacturing in
 progress is shown for reference, never counted as actual stock. Reports link to all contributing
 sales and prefill manufacturing creation without automatically creating jobs.

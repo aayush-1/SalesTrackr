@@ -123,6 +123,50 @@ def process(inventory):
     return supplier
 
 
+def test_shortage_counts_only_current_orders_including_after_backtracking(inventory):
+    client, _, initial, _ = inventory
+    sale(inventory, quantity=40)
+    follow = advance(client, sale(inventory, quantity=20), "follow_up")
+    first = ordered(inventory, quantity=10)
+    endpoint = f"/api/manufacturing/inventory/products/{initial['id']}/demand"
+    assert shortages(client) == []
+    assert client.get(endpoint).json()["total"] == 1
+    second = advance(client, follow, "order_received")
+    item, = shortages(client)
+    assert (item["requiredQuantity"], item["missingQuantity"], item["salesCount"]) == (30, 20, 2)
+    assert {row["recordId"] for row in client.get(endpoint).json()["items"]} == {
+        first["entityId"], second["entityId"],
+    }
+    advance(client, second, "follow_up", reason="Order not yet confirmed")
+    assert shortages(client) == []
+    assert product(inventory)["stockQuantity"] == 10
+
+
+def test_order_report_reads_existing_sales_without_rewriting_inventory_after_restore(inventory):
+    client, _, _, _ = inventory
+    sale(inventory, quantity=12)
+    advance(client, sale(inventory, quantity=5), "follow_up")
+    order = ordered(inventory, quantity=11)
+    recovery = client.app.state.recovery
+    data, control = recovery.repo.snapshot()
+    content, _ = archive(data, source="manual", operation_id=uuid4().hex, actor="local-demo", control=control)
+    repo = recovery.repo.products
+
+    def verify():
+        before = repo.bind().control["sequence"]
+        item, = shortages(client)
+        assert item["requiredQuantity"] == 11 and item["missingQuantity"] == 1
+        assert item["sales"] == [{"recordId": order["entityId"], "quantity": 11}]
+        assert product(inventory)["stockQuantity"] == 10
+        assert repo.bind().control["sequence"] == before
+
+    verify()
+    verify()
+    preview = recovery.inspect(content, "local-demo")
+    recovery.restore(content, "local-demo", preview["token"], "RESTORE", uuid4().hex)
+    verify()
+
+
 def test_dispatch_competing_demand_reversal_retry_and_history_are_separate(inventory):
     client, settings, initial, _ = inventory
     rows = [ordered(inventory) for _ in range(3)]
@@ -200,19 +244,16 @@ def test_prepaid_delivery_closes_and_publishes_once_without_deducting_stock_agai
 def test_inventory_pdf_exports_all_matching_products_and_refuses_changed_data(inventory, report_name):
     from backend.app.parts_pdf import stock_pdf
 
-    client, settings, initial, owner = inventory
+    client, settings, initial, _ = inventory
     items = [
         create(client, "products", name=f"PDF bearing {index:02}", partNumber=f"P-{index:02}",
                stockQuantity=1, minimumStockQuantity=5)
         for index in range(51)
     ]
     if report_name == "order-shortages":
-        for item in items:
-            sales(client, "record", {
-                "accountId": owner["entityId"], "parts": [
-                    {"id": uuid4().hex, "productId": item["id"], "quantity": 6},
-                ],
-            })
+        ordered(inventory, parts=[
+            {"id": uuid4().hex, "productId": item["id"], "quantity": 6} for item in items
+        ])
     path = f"/api/manufacturing/inventory/{report_name}"
     result = client.get(path).json()
     assert result["total"] == 51 and len(result["items"]) == 50
@@ -576,7 +617,7 @@ def test_legacy_and_manual_delivery_do_not_replay_stock(inventory):
 
 def test_shortage_threshold_manual_adjustments_and_backup_are_coherent(inventory):
     client, settings, _, _ = inventory
-    sale(inventory, quantity=12)
+    ordered(inventory, quantity=12)
     assert shortages(client)[0]["missingQuantity"] == 2
     adjust(inventory, 4)
     low = client.get("/api/manufacturing/inventory/low-stock").json()["items"]
@@ -736,9 +777,9 @@ def test_metadata_edits_cannot_overwrite_a_newer_stock_balance(inventory):
 
 def test_shortage_breakdown_shows_current_company_names_and_paginates(inventory):
     client, _, initial, owner = inventory
-    first = sale(inventory, quantity=6)
+    first = ordered(inventory, quantity=6)
     other = sales(client, "account", {"name": "Second print company"})
-    second = sale((client, inventory[1], initial, other), quantity=6)
+    second = ordered((client, inventory[1], initial, other), quantity=6)
     endpoint = f"/api/manufacturing/inventory/products/{initial['id']}/demand"
     pages = [client.get(endpoint, params={"offset": offset, "limit": 1}).json() for offset in (0, 1)]
     assert all(page["total"] == 2 and len(page["items"]) == 1 for page in pages)

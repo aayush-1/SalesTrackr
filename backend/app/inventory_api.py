@@ -1,8 +1,42 @@
+from collections import defaultdict
+
 from fastapi import APIRouter, Query, Response
 from google.cloud.firestore_v1.base_query import FieldFilter
-from google.cloud.firestore_v1.field_path import FieldPath
 
 from .domain import Identifier, Problem
+from .firestore_storage import bucket
+from .inventory import project_stock, source_key
+
+
+def order_demand(repo, namespace):
+    orders = namespace.collection("entities").where(
+        filter=FieldFilter("buckets", "array_contains", bucket("orders")),
+    ).select(["accountId"])
+    accounts = {row.id: row.get("accountId") for row in orders.stream()}
+    refs = [repo.ref("inventorySources", source_key("sale", key)) for key in accounts]
+    demand = defaultdict(list)
+    if refs:
+        for row in repo.client.get_all(refs, field_paths=["sourceId", "demand"]):
+            if row.exists:
+                for product_id, quantity in row.get("demand").items():
+                    demand[product_id].append({"recordId": row.get("sourceId"), "quantity": quantity})
+    for lines in demand.values():
+        lines.sort(key=lambda line: (-line["quantity"], line["recordId"]))
+    return demand, accounts
+
+
+def order_shortages(repo, namespace):
+    demand, _ = order_demand(repo, namespace)
+    if not demand:
+        return []
+    products = []
+    for row in repo.client.get_all([repo.ref("products", key) for key in demand]):
+        lines = demand[row.id]
+        required = sum(line["quantity"] for line in lines)
+        product = project_stock({**row.to_dict(), "requiredQuantity": required})
+        if product["hasShortage"]:
+            products.append({**product, "salesCount": len(lines), "sales": lines[:5]})
+    return sorted(products, key=lambda product: (product["nameKey"], product["id"]))
 
 
 def inventory_router(get_repo):
@@ -12,20 +46,25 @@ def inventory_router(get_repo):
         repo = repo or get_repo()
         for _ in range(3):
             before = repo.workspace.get().to_dict()
-            query = (
-                repo.collection("products")
-                .where(
-                    filter=FieldFilter("hasShortage" if shortages else "belowMinimum", "==", True),
+            if shortages:
+                sales = repo.client.collection("workspaces").document(repo.settings.firestore_workspace)
+                start = sales.get().to_dict()
+                rows = order_shortages(repo, sales.collection("datasets").document(start["activeDataset"]))
+                total = len(rows)
+                page = rows[offset:offset + limit]
+            else:
+                query = (
+                    repo.collection("products")
+                    .where(filter=FieldFilter("belowMinimum", "==", True))
+                    .order_by("nameKey")
+                    .order_by("__name__")
                 )
-                .order_by("nameKey")
-                .order_by("__name__")
-            )
-            total = query.count().get()[0][0].value
+                total = query.count().get()[0][0].value
+                page = (row.to_dict() for row in query.offset(offset).limit(limit).stream())
             if max_rows is not None and total > max_rows:
                 raise Problem("Too many products for one PDF.", 413, "report_size")
             items = []
-            for snapshot in query.offset(offset).limit(limit).stream():
-                product = snapshot.to_dict()
+            for product in page:
                 jobs = (
                     repo.collection("manufacturingRecords")
                     .where(
@@ -44,23 +83,11 @@ def inventory_router(get_repo):
                     ],
                     "openJobCount": jobs.count().get()[0][0].value,
                 }
-                if shortages:
-                    demand = repo.collection("inventorySources").where(
-                        filter=FieldFilter(
-                            FieldPath("demand", product["id"]).to_api_repr(),
-                            ">",
-                            0,
-                        )
-                    )
-                    item["salesCount"] = demand.count().get()[0][0].value
-                    item["sales"] = [
-                        {
-                            "recordId": row.to_dict()["sourceId"],
-                            "quantity": row.to_dict()["demand"][product["id"]],
-                        }
-                        for row in demand.limit(5).stream()
-                    ]
                 items.append(item)
+            if shortages:
+                end = sales.get().to_dict()
+                if any(start[key] != end[key] for key in ("generation", "sequence")):
+                    continue
             after = repo.workspace.get().to_dict()
             if all(before[key] == after[key] for key in ("generation", "sequence")):
                 return {"items": items, "total": total, **repo.meta()}
@@ -71,6 +98,9 @@ def inventory_router(get_repo):
 
         repo = get_repo()
         before = repo.workspace.get().to_dict()
+        if shortages:
+            sales = repo.client.collection("workspaces").document(repo.settings.firestore_workspace)
+            start = sales.get().to_dict()
         if before.get("maintenance"):
             raise Problem("Storage maintenance is in progress. Please retry shortly.", 503, "maintenance")
         if any(before[key] != repo.control[key] for key in ("generation", "activeDataset")):
@@ -78,8 +108,12 @@ def inventory_router(get_repo):
         result = report(shortages, 0, MAX_REPORT_ROWS, repo=repo, max_rows=MAX_REPORT_ROWS)
         content = stock_pdf(result["items"], shortages=shortages)
         after = repo.workspace.get().to_dict()
-        if after.get("maintenance") or any(
-            before[key] != after[key] for key in ("generation", "sequence", "activeDataset")
+        snapshots = [(before, after)]
+        if shortages:
+            snapshots.append((start, sales.get().to_dict()))
+        if any(
+            new.get("maintenance") or old[key] != new[key]
+            for old, new in snapshots for key in ("generation", "sequence", "activeDataset")
         ):
             raise Problem("Stock changed while preparing the PDF. Download again.", 409, "report_changed")
         filename = "order-in-hand-shortage.pdf" if shortages else "low-stock.pdf"
@@ -112,30 +146,22 @@ def inventory_router(get_repo):
         for _ in range(3):
             repo = get_repo()
             repo.read("products", product_id)
-            query = repo.collection("inventorySources").where(
-                filter=FieldFilter(FieldPath("demand", product_id).to_api_repr(), ">", 0),
-            )
             sales = repo.client.collection("workspaces").document(repo.settings.firestore_workspace)
             before = sales.get().to_dict()
             stock_before = repo.workspace.get().to_dict()
             if stock_before["generation"] != repo.control["generation"]:
                 continue
             namespace = sales.collection("datasets").document(before["activeDataset"])
-            sources = [row.to_dict() for row in query.offset(offset).limit(limit).stream()]
-            records = {
-                row.id: row.to_dict() for row in repo.client.get_all(
-                    [namespace.collection("entities").document(source["sourceId"]) for source in sources],
-                    field_paths=["accountId", "kind"],
-                ) if row.exists
-            } if sources else {}
-            account_ids = {row["accountId"] for row in records.values() if row.get("accountId")}
+            lines, records = order_demand(repo, namespace)
+            sources = lines[product_id][offset:offset + limit]
+            account_ids = {records[source["recordId"]] for source in sources}
             accounts = {
                 row.id: row.to_dict() for row in repo.client.get_all(
                     [namespace.collection("entities").document(key) for key in account_ids],
                     field_paths=["name", "kind"],
                 ) if row.exists
             } if account_ids else {}
-            total = query.count().get()[0][0].value
+            total = len(lines[product_id])
             after = sales.get().to_dict()
             stock_after = repo.workspace.get().to_dict()
             if any(
@@ -146,19 +172,13 @@ def inventory_router(get_repo):
                 continue
             items = []
             for source in sources:
-                record = records.get(source["sourceId"], {})
-                account = accounts.get(record.get("accountId"), {})
-                if record.get("kind") != "record" or account.get("kind") != "account" or not account.get(
-                    "name",
-                ):
+                account = accounts.get(records[source["recordId"]], {})
+                if account.get("kind") != "account" or not account.get("name"):
                     raise Problem(
                         "A contributing sale or company is unavailable. Refresh the sales record.",
                         409, "reference_changed",
                     )
-                items.append({
-                    "recordId": source["sourceId"], "companyName": account["name"],
-                    "quantity": source["demand"][product_id],
-                })
+                items.append({**source, "companyName": account["name"]})
             return {"items": items, "total": total, **repo.meta()}
         raise Problem("Sales changed while loading. Refresh and retry.", 409, "read_changed")
 
