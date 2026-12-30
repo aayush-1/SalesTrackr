@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Back, Empty, Field, Loading, markFormSaved, Modal, PageHeader, SaveButton, TrackedForm } from '../components';
+import { SearchableSelect } from './searchable-select';
 import { useManufacturing, useManufacturingDirectory, useManufacturingResource, useManufacturingSave } from '../manufacturing-api';
 import type {
   ManufacturingRecordAction, ManufacturingRecordDetail, ManufacturingRecordEvent,
@@ -206,10 +207,12 @@ function RecordActionForm({ detail, action, undoStep, onClose, onSaved }: {
       {action === 'assign' && !!tooling.length && <><Alert tone="warning">Starting this operation issues the following tools to the selected supplier. Continue only after handing them over. A tool already issued elsewhere cannot be used.</Alert><ToolList tools={tooling} /></>}
       <div className="form-grid">{isAssignment && <>
         <Field label="Responsible supplier" wide hint={detail.removedSourceStep ? 'Supplier choices retained for this removed operation can be selected.' : 'Only suppliers currently linked to this source Product operation can be selected.'}>
-          <select required disabled={locked} value={supplierId} onChange={event => { setSupplier(event.target.value); setContact(''); }}>
-            <option value="">Choose a linked supplier</option>{detail.eligibleSuppliers.map(choice => <option key={choice.supplier.id} value={choice.supplier.id}>
-              {choice.supplier.name}{choice.primary ? ' · Suggested primary' : ''}{choice.supplier.relationship === 'internal' ? ' (in-house)' : choice.supplier.type === 'individual' ? ' (individual)' : ''}
-            </option>)}</select>
+          <SearchableSelect name="Supplier" required placeholder="Search linked suppliers"
+            disabled={locked} value={supplierId} onChange={id => { setSupplier(id); setContact(''); }}
+            options={detail.eligibleSuppliers.map(({ supplier, primary }) => ({
+              value: supplier.id, label: supplier.name + (primary ? ' · Suggested primary' : '') +
+                (supplier.relationship === 'internal' ? ' (in-house)' : supplier.type === 'individual' ? ' (individual)' : ''),
+            }))} />
         </Field>
         {supplier?.type === 'company' && <Field label="Company contact (optional)" wide><select value={contactId} disabled={locked || contacts.loading || !!contacts.error} onChange={e => setContact(e.target.value)}>
           <option value="">No contact selected</option>{contacts.items.map(contact => <option key={contact.id} value={contact.id}>{contact.name}</option>)}</select></Field>}

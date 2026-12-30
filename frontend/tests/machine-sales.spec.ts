@@ -38,15 +38,29 @@ test('sales product choices use natural part-number order across catalog pages',
   await page.getByRole('button', { name: 'Add part', exact: true }).click();
   const product = page.getByLabel('Product 1 *', { exact: true });
   const labels = [
-    'Select a product', 'P-1 - Omega spring', 'P-2 - Gamma gear', 'p-3 - Beta belt',
+    'P-1 - Omega spring', 'P-2 - Gamma gear', 'p-3 - Beta belt',
     'P-10 - Alpha rotor', 'Another unnumbered part', 'Unnumbered washer',
   ];
-  await expect(product.locator('option')).toHaveText(labels);
-  await product.selectOption('two');
+  const matches = page.getByRole('listbox').getByRole('option');
+  await product.click();
+  await expect(matches).toHaveText(labels);
+  await product.fill(' p-1 ');
+  await expect(matches).toHaveText([labels[0], labels[3]]);
+  expect(await product.evaluate((input: HTMLInputElement) => input.validity.valid)).toBe(false);
+  await product.fill('GEAR');
+  await expect(matches).toHaveText([labels[1]]);
+  await product.press('ArrowDown');
+  await product.press('Enter');
+  await expect(product).toHaveValue(labels[1]);
+  await product.fill('nonexistent');
+  await expect(page.getByText('No matches.', { exact: false })).toBeVisible();
+  await product.press('Escape');
+  await expect(product).toHaveValue(labels[1]);
   await page.getByLabel('Quantity 1 *', { exact: true }).fill('5');
   await page.getByRole('button', { name: 'Add part', exact: true }).click();
-  await expect(product).toHaveValue('two');
-  await expect(page.getByLabel('Product 2 *', { exact: true }).locator('option')).toHaveText(labels);
+  await expect(product).toHaveValue(labels[1]);
+  await page.getByLabel('Product 2 *', { exact: true }).click();
+  await expect(matches).toHaveText(labels);
 });
 
 test('models, repeated machines, sales corrections, manual deliveries and machine coverage', async ({ page, request }) => {
@@ -110,14 +124,16 @@ test('models, repeated machines, sales corrections, manual deliveries and machin
   await page.goto(`/records/new?accountId=${accountId}`);
   await page.getByRole('button', { name: 'Add part', exact: true }).click();
   await page.getByLabel('Machine 1', { exact: true }).selectOption({ label: 'Press A - DEMO-SERIAL-A' });
-  await page.getByLabel('Product 1 *', { exact: true }).selectOption({ label: `G-${suffix} - ${gearName}` });
+  await page.getByLabel('Product 1 *', { exact: true }).fill(gearName);
+  await page.getByRole('option', { name: `G-${suffix} - ${gearName}`, exact: true }).click();
   await page.getByLabel('Quantity 1 *', { exact: true }).fill('2');
   await page.getByRole('button', { name: 'Create sales record', exact: true }).click();
   await expect(page.getByRole('heading', { name: company, exact: true })).toBeVisible();
   const recordId = page.url().split('/').at(-1)!;
   await page.getByRole('button', { name: 'Edit parts', exact: true }).click();
   await page.getByRole('button', { name: 'Add part', exact: true }).click();
-  await page.getByLabel('Product 2 *', { exact: true }).selectOption({ label: `B-${suffix} - ${bearingName}` });
+  await page.getByLabel('Product 2 *', { exact: true }).fill(bearingName);
+  await page.getByRole('option', { name: `B-${suffix} - ${bearingName}`, exact: true }).click();
   await page.getByLabel('Quantity 2 *', { exact: true }).fill('3');
   await page.getByRole('button', { name: 'Save parts', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);

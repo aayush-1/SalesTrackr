@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { chooseOption } from './searchable-select.helpers';
 import type { APIRequestContext, Page } from '@playwright/test';
 import type { ManufacturingDetail, ManufacturingMeta, ManufacturingRecordDetail, ManufacturingRecordHistory, ManufacturingRecordPreview, ToolInventory } from '../src/manufacturing-types';
 
@@ -50,7 +51,7 @@ async function action(page: Page, title: string, fill: () => Promise<void> = asy
 }
 async function assign(page: Page, supplierId: string, contactId?: string) {
   await action(page, 'Assign & start', async () => {
-    await page.getByLabel('Responsible supplier', { exact: true }).selectOption(supplierId);
+    await chooseOption(page, 'Responsible supplier', supplierId);
     if (contactId) await page.getByLabel('Company contact (optional)', { exact: true }).selectOption(contactId);
   });
   await expect(page.locator('.bt-current-work .bt-record-status')).toHaveText('In progress');
@@ -148,7 +149,7 @@ test('one tool inventory tracks optional multi-tool requirements, handover and p
   await page.goto(`/manufacturing/records/${id}`);
   await page.getByRole('button', { name: 'Reassign supplier', exact: true }).click();
   let modal = page.getByRole('dialog', { name: 'Reassign supplier', exact: true });
-  await modal.getByLabel('Responsible supplier', { exact: true }).selectOption(source.personId);
+  await chooseOption(page, 'Responsible supplier', source.personId);
   await modal.getByLabel('Reason', { exact: true }).fill('Transfer the job and tools to a specialist');
   await expect(modal.getByRole('button', { name: 'Reassign supplier', exact: true })).toBeDisabled();
   for (const tool of tools) await modal.getByLabel(`Handed over ${tool.code} · ${tool.name}`, { exact: true }).check();
@@ -234,7 +235,7 @@ test('one tool inventory tracks optional multi-tool requirements, handover and p
   await modal.getByRole('button', { name: 'Complete operation', exact: true }).click();
   await expect(modal).toHaveCount(0);
   await expect(page.locator('.bt-current-work')).toContainText('ToolInventory Laser cutting');
-  await action(page, 'Assign & start', async () => { await page.getByLabel('Responsible supplier', { exact: true }).selectOption(source.companyId); });
+  await action(page, 'Assign & start', () => chooseOption(page, 'Responsible supplier', source.companyId));
   await page.getByRole('button', { name: 'Complete operation', exact: true }).click();
   modal = page.getByRole('dialog', { name: 'Complete operation', exact: true });
   await expect(modal.getByRole('checkbox')).toHaveCount(0);
@@ -374,11 +375,11 @@ test('removing a product operation changes only new records and unused master de
   await expect(page.getByText('This operation was removed from the product.', { exact: false })).toBeVisible();
   await expect(page.locator('.bt-execution-timeline > li')).toHaveCount(3);
   await page.getByRole('button', { name: 'Add supplier for existing records', exact: true }).click();
-  await page.getByLabel('Manufacturing supplier', { exact: true }).selectOption(additional);
+  await chooseOption(page, 'Manufacturing supplier', additional);
   await page.getByRole('dialog').getByRole('button', { name: 'Assign supplier', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await action(page, 'Reassign supplier', async () => {
-    await page.getByLabel('Responsible supplier', { exact: true }).selectOption(additional);
+    await chooseOption(page, 'Responsible supplier', additional);
     await page.getByLabel('Reason', { exact: true }).fill('Use the retained workshop');
   });
   await action(page, 'Complete operation');
@@ -540,7 +541,11 @@ test('reassignment, safe correction and reasoned cancellation retain history', a
   await page.goto(`/manufacturing/records/${id}`);
   await assign(page, source.companyId);
   await action(page, 'Reassign supplier', async () => {
-    await page.getByLabel('Responsible supplier', { exact: true }).selectOption(source.personId);
+    const supplier = page.getByLabel('Responsible supplier', { exact: true });
+    await supplier.fill(' SPECIALIST ');
+    await expect(page.getByRole('listbox').getByRole('option')).toHaveText(['Corrections Specialist (individual)']);
+    await supplier.press('Enter');
+    await expect(supplier).toHaveValue('Corrections Specialist (individual)');
     await page.getByLabel('Reason', { exact: true }).fill('Move to specialist');
   });
   await expect(page.locator('.bt-current-work')).toContainText('Corrections Specialist');
@@ -575,7 +580,7 @@ test('a ready job gains live suppliers and rejects a removed link from an open d
   await page.getByRole('button', { name: 'Refresh manufacturing record', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Assign & start', exact: true })).toBeEnabled();
   await page.getByRole('button', { name: 'Assign & start', exact: true }).click();
-  await page.getByLabel('Responsible supplier', { exact: true }).selectOption(source.companyId);
+  await chooseOption(page, 'Responsible supplier', source.companyId);
   sourceStep = (await source.getProduct()).steps[0];
   await write(request, `/steps/${sourceStep.id}/assignments/${linkId}/remove`, {}, sourceStep.version, linkId);
   const dialog = page.getByRole('dialog');

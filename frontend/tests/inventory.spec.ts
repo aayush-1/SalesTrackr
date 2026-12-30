@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { chooseOption } from './searchable-select.helpers';
 
 const id = () => crypto.randomUUID().replaceAll('-', '');
 async function manufacturing(request: APIRequestContext, path: string, data: object, baseVersion: number | null = null, entityId = id()) {
@@ -96,7 +97,7 @@ test('real quantities, combined shortages, Dispatch retry/reversal, production a
   const account = await sales(request, 'account', { name: `${name} customer` });
   await page.goto(`/records/new?accountId=${account.entityId}`);
   await page.getByRole('button', { name: 'Add part', exact: true }).click();
-  await page.getByLabel('Product 1 *', { exact: true }).selectOption(productId);
+  await chooseOption(page, 'Product 1 *', productId);
   await expect(page.getByLabel('Quantity 1 *', { exact: true })).toHaveValue('');
   await page.getByLabel('Quantity 1 *', { exact: true }).fill('4');
   await page.getByRole('button', { name: 'Create sales record', exact: true }).click();
@@ -176,7 +177,7 @@ test('real quantities, combined shortages, Dispatch retry/reversal, production a
   await expect(page).toHaveURL(/\/manufacturing\/records\/[a-z0-9]{32}$/);
   const jobId = page.url().split('/').at(-1)!;
   await page.getByRole('button', { name: 'Assign & start', exact: true }).click();
-  await page.getByLabel('Responsible supplier', { exact: true }).selectOption(supplierId);
+  await chooseOption(page, 'Responsible supplier', supplierId);
   await page.getByRole('dialog').getByRole('button', { name: 'Assign & start', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const complete = async () => {

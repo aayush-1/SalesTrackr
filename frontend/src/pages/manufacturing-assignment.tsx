@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { Alert, Field, markFormSaved, Modal, SaveButton, TrackedForm } from '../components';
+import { SearchableSelect } from './searchable-select';
 import { useManufacturingDirectory, useManufacturingSave } from '../manufacturing-api';
 import type { ProductOperation, Supplier, SupplierAssignment } from '../manufacturing-types';
 
@@ -19,9 +20,15 @@ export function AssignmentEditor({ step, assignment, onClose }: { step: ProductO
   };
   return <Modal title={assignment ? 'Edit supplier assignment' : 'Assign manufacturing supplier'} onClose={() => { if (!save.busy && !save.unconfirmed) onClose(); }}>
     <TrackedForm onSubmit={submit}>{(save.error || suppliers.error || contacts.error) && <Alert>{save.error || suppliers.error || contacts.error}</Alert>}
-      <div className="form-grid"><Field label="Manufacturing supplier" wide><select required disabled={!!assignment || suppliers.loading || save.busy || save.unconfirmed} value={supplierId} onChange={e => { setSupplier(e.target.value); setContact(''); }}>
-        <option value="">Select an actual supplier</option>{suppliers.items.map(p => <option key={p.id} value={p.id}>{p.name}{(p as Supplier).type === 'individual' ? ' (individual)' : (p as Supplier).relationship === 'internal' ? ' (in-house)' : ''}</option>)}
-      </select></Field>
+      <div className="form-grid">
+      <Field label="Manufacturing supplier" wide>
+        <SearchableSelect name="Supplier" required placeholder="Search suppliers"
+          disabled={!!assignment || suppliers.loading || save.busy || save.unconfirmed}
+          value={supplierId} onChange={id => { setSupplier(id); setContact(''); }}
+          options={(suppliers.items as Supplier[]).map(p => ({
+            value: p.id, label: p.name + (p.type === 'individual' ? ' (individual)' : p.relationship === 'internal' ? ' (in-house)' : ''),
+          }))} />
+      </Field>
       {supplier?.type === 'company' && <Field label="Company contact (optional)" wide><select value={contactId} disabled={contacts.loading || save.busy || save.unconfirmed} onChange={e => setContact(e.target.value)}>
         <option value="">No contact selected</option>{contacts.items.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
       </select></Field>}

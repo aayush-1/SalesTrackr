@@ -3,6 +3,7 @@ import { Check, Download, History, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom';
 import { api, RefreshContext, usePdfDownload, useResource, useSave } from '../api';
 import { Alert, Empty, Field, Loading, Modal, PageHeader, SaveButton, TrackedForm, markFormSaved } from '../components';
+import { SearchableSelect } from './searchable-select';
 import { formatDate } from '../types';
 import type { Account, AccountMachine, Detail, MachineModel, Me, Page, Revision, SalePart, SalesRecord, SentPart } from '../types';
 import type { Product } from '../manufacturing-types';
@@ -109,9 +110,13 @@ export function PartLines({ accountId, parts, onChange, quantityRequired = true 
         const current = products.items.find(product => product.id === part.productId);
         update(index, { machineId: event.target.value || null, ...(current && !compatible(current, machine) ? { productId: '' } : {}) });
       }}><option value="">Machine not specified</option>{machines.map(machine => <option key={machine.id} value={machine.id}>{machineLabel(machine)}</option>)}</select></Field>
-        <Field label={`Product ${index + 1} *`}><select required value={part.productId} disabled={products.loading} onChange={event => update(index, { productId: event.target.value })}><option value="">Select a product</option>
-          {sortedProducts.filter(product => compatible(product, selected) || product.id === part.productId).map(product => <option value={product.id} key={product.id}>{product.partNumber ? `${product.partNumber} - ` : ''}{product.name}</option>)}
-        </select></Field><Field label={`Quantity ${index + 1}${quantityRequired ? ' *' : ''}`}><input type="number" min={1} max={10 ** 12} step={1} required={quantityRequired} value={part.quantity ?? ''} onChange={event => update(index, { quantity: event.target.value === '' ? null : Number(event.target.value) })} /></Field>
+        <Field label={`Product ${index + 1} *`}>
+          <SearchableSelect key={part.machineId || ''} name="Product" required placeholder="Search by name or part number"
+            value={part.productId} disabled={products.loading} onChange={productId => update(index, { productId })}
+            options={sortedProducts.filter(product => compatible(product, selected) || product.id === part.productId)
+              .map(product => ({ value: product.id, label: product.partNumber ? `${product.partNumber} - ${product.name}` : product.name }))} />
+        </Field>
+        <Field label={`Quantity ${index + 1}${quantityRequired ? ' *' : ''}`}><input type="number" min={1} max={10 ** 12} step={1} required={quantityRequired} value={part.quantity ?? ''} onChange={event => update(index, { quantity: event.target.value === '' ? null : Number(event.target.value) })} /></Field>
         <button type="button" className="icon-button" aria-label={`Remove part ${index + 1}`} onClick={event => { if (event.currentTarget.form) event.currentTarget.form.dataset.dirty = 'true'; onChange(parts.filter((_, i) => i !== index)); }}><Trash2 size={17} /></button></div>;
     })}
     <button className="button" type="button" disabled={!accountId || products.loading || !!products.error || parts.length >= 100} onClick={event => {
