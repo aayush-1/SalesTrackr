@@ -36,7 +36,7 @@ A private sales workspace: one customer account, one record per enquiry, and a d
 - Green reached stages, optional actual dates, automatic recording timestamps, and correction history.
 - A payment-details box with a **Received** button; no order amounts, balances, partial-payment inputs, or payment columns in sales tables.
 - A feedback box below Payment with a **Feedback received** button, disabled until the record is closed. Confirmation saves the received date and remains in history; **Undo feedback received** corrects a mistaken click.
-- Product stock and minimum quantities, quantity-bearing sales parts, and an **Order in hand shortage** report combining demand before Dispatch.
+- Product stock and minimum quantities, quantity-bearing sales parts, and an **Order in hand shortage** report showing only parts whose confirmed order quantities exceed stock.
 - ProductTrackr **Low stock**, audited manual stock editing, and manufacturing quantities credited when the entire job completes.
 - **Feedback pending** lists closed, non-discarded records whose feedback is not yet received, including existing closed records. Confirming feedback removes a record from this view without changing its Closed stage or payment state.
 - Stage tabs show only the current status: **New leads**, **Follow-ups**, **Order in hand**, **Dispatched**, **Delivered**, and **Closed**. Payment pending includes only unpaid Dispatched/Delivered sales, not Order in hand; Payment received remains a separate view.

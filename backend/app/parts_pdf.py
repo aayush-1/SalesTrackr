@@ -102,7 +102,7 @@ def stock_pdf(products, *, shortages=False):
         ))
     return _report(
         "Order in hand shortage" if shortages else "Low stock",
-        [("Demand from New leads, Follow-ups and Order in hand."
+        [("Demand from Order in hand sales records only."
           if shortages else "Products with stock below their minimum quantity."),
          f"Products: {len(products)} | Product name order"],
         ("Part number", "Product", "Required quantity" if shortages else "Minimum quantity",
