@@ -27,7 +27,12 @@ async function addStep(page: Page, name: string) {
 async function assign(page: Page, operation: string, supplier: string, contact?: string) {
   const step = page.locator('.bt-step').filter({ has: page.getByRole('link', { name: operation, exact: true }) });
   await step.getByRole('button', { name: 'Assign supplier', exact: true }).click();
-  await page.getByLabel('Manufacturing supplier', { exact: true }).selectOption({ label: supplier });
+  const select = page.getByLabel('Manufacturing supplier', { exact: true });
+  await select.fill(supplier.toUpperCase());
+  const matches = page.getByRole('listbox').getByRole('option');
+  await expect(matches).toHaveText([supplier]);
+  await matches.click();
+  await expect(select).toHaveValue(supplier);
   if (contact) await page.getByLabel('Company contact (optional)', { exact: true }).selectOption({ label: contact });
   await page.getByRole('dialog').getByRole('button', { name: 'Assign supplier', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);

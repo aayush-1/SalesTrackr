@@ -6,7 +6,7 @@ import { Alert, Empty, Field } from '../components';
 import type { Account, Page, Revision } from '../types';
 import { AccountTable } from './account-table';
 import { countryKey, countryName, type CountryCatalog } from './account-country-names';
-import { CountryFilter } from './country-filter';
+import { SearchableSelect } from './searchable-select';
 
 export interface AccountCountry { key: string; name: string; count: number }
 const AccountWorldMap = lazy(() => import('./account-world-map'));
@@ -88,7 +88,7 @@ export function AccountCountries({ paused = false }: { paused?: boolean }) {
       </div>
       {!loading && !error && <div className="country-selection-controls country-explorer-filters">
         <Field label="Country" hint="Type to filter countries. Accounts without a country are listed separately.">
-          <CountryFilter value={selected === null ? '' : `country:${selected}`} disabled={paused}
+          <SearchableSelect name="Country" placeholder="Type to find a country..." value={selected === null ? '' : `country:${selected}`} disabled={paused}
             options={[{ value: '', label: `All countries (${total})` }, ...countries.map(country => ({ value: `country:${country.key}`, label: `${country.name} (${country.count})` }))]}
             onChange={value => choose(value ? value.slice('country:'.length) : null)} />
         </Field>
