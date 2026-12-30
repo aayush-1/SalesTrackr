@@ -34,9 +34,11 @@ test('stock reports download PDFs in both workspaces and show recoverable errors
     name: `PDF inventory ${Date.now()}`, partNumber: 'PDF-INV', stockQuantity: 1, minimumStockQuantity: 5,
   });
   const account = await sales(request, 'account', { name: `PDF inventory customer ${Date.now()}` });
-  await sales(request, 'record', {
+  const order = await sales(request, 'record', {
     accountId: account.entityId, parts: [{ id: id(), productId, quantity: 3 }],
   });
+  await page.goto(`/records/${order.entityId}`);
+  await advance(page, 'Follow-up'); await advance(page, 'Order in hand');
   for (const [path, report, filename] of [
     ['/order-shortages', 'order-shortages', 'order-in-hand-shortage.pdf'],
     ['/manufacturing/order-shortages', 'order-shortages', 'order-in-hand-shortage.pdf'],
@@ -107,6 +109,15 @@ test('real quantities, combined shortages, Dispatch retry/reversal, production a
   for (let index = 0; index < 2; index++) remaining.push(await sales(request, 'record', {
     accountId: account.entityId, parts: [{ id: id(), productId, quantity: 4 }],
   }));
+  await advance(page, 'Follow-up');
+  await page.goto('/order-shortages');
+  await expect(page.getByText('No order shortages', { exact: true })).toBeVisible();
+  await page.goto(`/records/${firstId}`);
+  await advance(page, 'Order in hand');
+  for (const row of remaining) {
+    await page.goto(`/records/${row.entityId}`);
+    await advance(page, 'Follow-up'); await advance(page, 'Order in hand');
+  }
   await page.goto('/order-shortages');
   const shortage = page.getByRole('table', { name: 'Order in hand shortage', exact: true }).getByRole('row').filter({ hasText: name });
   await expect(shortage).toContainText('12');
@@ -128,7 +139,6 @@ test('real quantities, combined shortages, Dispatch retry/reversal, production a
   await expect(shortage.getByRole('cell', { name: '10', exact: true })).toBeVisible();
   await page.goto(`/records/${firstId}`);
   await expect(page.getByRole('region', { name: 'Stock update', exact: true })).toHaveCount(0);
-  await advance(page, 'Follow-up'); await advance(page, 'Order in hand');
   let lose = true;
   const attempts: unknown[] = [];
   await page.route(`**/api/records/${firstId}/stage`, async route => {
@@ -160,7 +170,6 @@ test('real quantities, combined shortages, Dispatch retry/reversal, production a
   await page.unroute(`**/api/records/${firstId}/stage`);
   for (const [index, row] of remaining.entries()) {
     await page.goto(`/records/${row.entityId}`);
-    await advance(page, 'Follow-up'); await advance(page, 'Order in hand');
     if (index === 0) await advance(page, 'Dispatched');
   }
   await page.getByRole('button', { name: 'Dispatched', exact: true }).click();

@@ -34,7 +34,7 @@ function StockReport({ resource, shortages, offset, setOffset, refresh }: {
   const pdf = usePdfDownload(`/manufacturing/inventory/${shortages ? 'order-shortages' : 'low-stock'}/pdf`,
     shortages ? 'order-in-hand-shortage.pdf' : 'low-stock.pdf');
   return <><PageHeader eyebrow="PRODUCT INVENTORY" title={title}
-    description={shortages ? 'Combined requirements from New leads, Follow-ups and Order in hand, compared with actual stock.' : 'Products with stock below their minimum quantity.'}
+    description={shortages ? 'Only parts required by Order in hand sales records that exceed available stock.' : 'Products with stock below their minimum quantity.'}
     action={<div className="actions"><button className="button" disabled={!resource.data || resource.loading || !!resource.error || pdf.busy} onClick={pdf.download}><Download size={16} />{pdf.busy ? 'Creating PDF...' : 'Create PDF'}</button>
       <button className="button" disabled={pdf.busy} onClick={refresh}><RefreshCw size={16} />Refresh</button></div>} />
     {(resource.error || pdf.error) && <Alert>{resource.error || pdf.error}</Alert>}{resource.loading && <Loading />}
