@@ -64,7 +64,8 @@ export function SearchableSelect({ id, 'aria-describedby': describedBy, options,
       <ChevronDown size={16} aria-hidden="true" />
     </button>
     {open && <div className="city-picker-menu">
-      <div id={listId} role="listbox" aria-label={`${name} options`} className="city-picker-options">
+      <div id={listId} role="listbox" aria-label={`${name} options`} className="city-picker-options"
+        onMouseDown={event => event.preventDefault()}>
         {matches.map((option, index) => <button key={option.value} id={`${listId}-${index}`} type="button"
           role="option" value={option.value} tabIndex={-1} aria-selected={option.value === value}
           className={index === active ? 'active' : ''} onPointerMove={() => setActive(index)}

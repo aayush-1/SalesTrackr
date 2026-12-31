@@ -42,6 +42,39 @@ async function snapshot(request: APIRequestContext, url: string) {
   return await (await request.get(`/api/manufacturing/products/${id}`)).json() as ManufacturingDetail;
 }
 
+const scrollbarTest = test.extend({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
+scrollbarTest('dragging the supplier scrollbar keeps the search open and allows selection', async ({ page }) => {
+  await create(page, 'operations', 'Scroll test operation');
+  await create(page, 'products', 'Scroll test product');
+  await addStep(page, 'Scroll test operation');
+  const suppliers = Array.from({ length: 250 }, (_, i) => ({ id: `s${i}`, name: `Supplier ${i}` }));
+  await page.route('**/api/manufacturing/suppliers?**', route => {
+    const offset = Number(new URL(route.request().url()).searchParams.get('offset'));
+    return route.fulfill({ json: { items: suppliers.slice(offset, offset + 200), total: suppliers.length } });
+  });
+  await page.getByRole('button', { name: 'Assign supplier', exact: true }).click();
+  const input = page.getByLabel('Manufacturing supplier', { exact: true });
+  await input.fill('supplier');
+  const list = page.getByRole('listbox');
+  await expect(list.getByRole('option')).toHaveCount(250);
+  const { x, top, bottom } = await list.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return { x: rect.right - (element.offsetWidth - element.clientWidth) / 2, top: rect.top, bottom: rect.bottom };
+  });
+  await page.mouse.move(x, top + 21);
+  await page.mouse.down();
+  await page.mouse.move(x, bottom - 18, { steps: 10 });
+  await page.mouse.up();
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('supplier');
+  const last = list.getByRole('option').last();
+  await expect(last).toBeInViewport();
+  await last.click();
+  await expect(input).toHaveValue('Supplier 249');
+  await expect(list).toBeHidden();
+});
+
 test('a lost operation deletion response retries safely after the operation is already gone', async ({ page, request }) => {
   const url = await create(page, 'operations', 'Retry-safe unused operation');
   const id = new URL(url).pathname.split('/').at(-1);
