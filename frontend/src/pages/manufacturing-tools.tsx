@@ -54,13 +54,14 @@ export function ToolsInventoryPage() {
   const [search, setSearch] = useState(''), [category, setCategory] = useState(''), [location, setLocation] = useState('');
   const [offset, setOffset] = useState(0);
   const [editor, setEditor] = useState<{ tool?: ManufacturingTool } | null>(null);
-  const { refresh } = useManufacturing();
+  const { refresh, meta } = useManufacturing();
+  const fullAccess = meta.permissions.includes('product.access');
   const query = new URLSearchParams({ search, offset: String(offset), limit: '50', ...(category ? { category } : {}), ...(location ? { location } : {}) });
   const resource = useManufacturingResource<ToolInventory>(`/tools?${query}`);
   const counts = resource.data?.counts;
   return <>
     <PageHeader eyebrow="PRODUCTTRACKR / TOOLS" title="Tools inventory" description="Gauges, fixtures, dies, and other tools. Know what you own, what is available, and which supplier has each item."
-      action={<button className="button primary" onClick={() => setEditor({})}><Plus size={16} />New tool</button>} />
+      action={fullAccess && <button className="button primary" onClick={() => setEditor({})}><Plus size={16} />New tool</button>} />
     <div className="stats bt-tool-stats">{[
       ['Total tools', counts?.total], ['Available in-house', counts?.available], ['With suppliers', counts?.withVendor],
     ].map(([label, count]) => <div className="stat-card" key={label}><div className="stat-top">{label}</div><strong>{resource.loading ? '...' : count ?? '—'}</strong></div>)}</div>
@@ -77,20 +78,20 @@ export function ToolsInventoryPage() {
       </div>
       {resource.error && <Alert>{resource.error}</Alert>}
       {resource.loading ? <Loading /> : resource.data && (resource.data.items.length ? <div className="table-scroll"><table><thead><tr>
-        <th>Tool ID / name</th><th>Type</th><th>Specifications</th><th>Location / supplier</th><th>Product / operation</th><th>Manufacturing record</th><th><span className="sr-only">Edit</span></th>
+        <th>Tool ID / name</th><th>Type</th><th>Specifications</th><th>Location / supplier</th><th>Product / operation</th><th>Manufacturing record</th>{fullAccess && <th><span className="sr-only">Edit</span></th>}
       </tr></thead><tbody>{resource.data.items.map(tool => <tr key={tool.id}>
         <td><strong className="record-title">{tool.code}</strong><span className="cell-sub">{tool.name}</span></td><td>{toolCategories[tool.category]}</td>
         <td><span className="bt-text">{tool.specifications || 'Not added'}</span></td>
         <td>{tool.checkout ? <><span className="bt-record-status in_progress">With supplier</span><Link className="cell-sub" to={`/manufacturing/suppliers/${tool.checkout.supplierId}`}>{tool.checkout.supplierName}</Link></> : <span className="bt-record-status completed">Available in-house</span>}</td>
         <td>{tool.checkout ? <><Link to={`/manufacturing/products/${tool.checkout.productId}`}>{tool.checkout.productName}</Link><span className="cell-sub">{tool.checkout.operationName}</span></> : '—'}</td>
         <td>{tool.checkout ? <><Link to={`/manufacturing/records/${tool.checkout.recordId}`}>{tool.checkout.recordNumber}</Link><span className="cell-sub">Issued {tool.checkout.assignedOn}</span></> : '—'}</td>
-        <td><button className="icon-button" aria-label={`Edit tool ${tool.code}`} title={tool.checkout ? 'Collect the tool before editing.' : 'Edit tool'} disabled={!!tool.checkout} onClick={() => setEditor({ tool })}><Edit3 size={16} /></button></td>
-      </tr>)}</tbody></table></div> : <Empty title={search || category || location ? 'No tools match' : 'No tools yet'} text={search || category || location ? 'Try another search or filter.' : 'Register each physical gauge, fixture, die, or other tool with its own ID, then select it on a product operation.'} />)}
+        {fullAccess && <td><button className="icon-button" aria-label={`Edit tool ${tool.code}`} title={tool.checkout ? 'Collect the tool before editing.' : 'Edit tool'} disabled={!!tool.checkout} onClick={() => setEditor({ tool })}><Edit3 size={16} /></button></td>}
+      </tr>)}</tbody></table></div> : <Empty title={search || category || location ? 'No tools match' : 'No tools yet'} text={search || category || location ? 'Try another search or filter.' : fullAccess ? 'Register each physical gauge, fixture, die, or other tool with its own ID, then select it on a product operation.' : 'Registered tools will appear here.'} />)}
       {resource.data && <div className="bt-pagination"><span>{resource.data.total} tools in this view</span><div>
         <button className="icon-button" aria-label="Previous tools page" disabled={!offset} onClick={() => setOffset(Math.max(0, offset - 50))}><ChevronLeft size={17} /></button>
         <button className="icon-button" aria-label="Next tools page" disabled={offset + 50 >= resource.data.total} onClick={() => setOffset(offset + 50)}><ChevronRight size={17} /></button>
       </div></div>}
     </section>
-    {editor && <ToolEditor tool={editor.tool} onClose={() => setEditor(null)} />}
+    {fullAccess && editor && <ToolEditor tool={editor.tool} onClose={() => setEditor(null)} />}
   </>;
 }

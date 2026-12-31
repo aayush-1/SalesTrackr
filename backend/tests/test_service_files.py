@@ -30,6 +30,26 @@ def upload(client, repo, record, content=PDF, name="report.pdf"):
     return value, path
 
 
+def test_visit_editor_can_download_but_not_add_or_withdraw_reports(client, repo):
+    record = service(client, repo)
+    _, path = upload(client, repo, record)
+    attachment = client.put(path, content=PDF, headers=headers(repo)).json()["revision"]
+    assert client.put("/api/settings/access", headers=headers(repo), json={
+        "roles": [{"id": "visits", "name": "Visits", "permissions": ["service.update"]}],
+        "users": [{"email": "field@gmail.com", "roles": ["visits"]}],
+    }).is_success
+    client.cookies.set("trackr-demo-None", "field@gmail.com")
+    base = f"/api/service-records/{record['entityId']}"
+    report = f"{base}/attachments/{attachment['entityId']}"
+    assert client.get(report + "/download").content == PDF
+    assert client.post(base + "/uploads", headers=headers(repo), json={}).status_code == 403
+    assert client.put(path, content=PDF, headers=headers(repo)).status_code == 403
+    assert client.post(report + "/withdraw", headers=headers(repo), json={}).status_code == 403
+    customer = client.get(base + "/detail").json()["related"]["account"]
+    assert set(customer["data"]) == {"name", "machines"}
+    assert client.get(f"/api/entities/account/{customer['entityId']}").status_code == 403
+
+
 def test_retry_withdraw_download_and_missing_local_report(client, repo, settings):
     record = service(client, repo)
     prepared, path = upload(client, repo, record)

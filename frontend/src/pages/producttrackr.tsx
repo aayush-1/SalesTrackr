@@ -98,7 +98,8 @@ export function BuildDirectory({ kind }: { kind: Directory }) {
   const [offset, setOffset] = useState(0);
   const [creating, setCreating] = useState(false);
   const navigate = useNavigate();
-  const { refresh } = useManufacturing();
+  const { refresh, meta } = useManufacturing();
+  const fullAccess = meta.permissions.includes('product.access');
   const data = useManufacturingResource<ManufacturingPage>(`/${kind}?limit=50&offset=${offset}&search=${encodeURIComponent(search)}${company ? `&supplierId=${company}` : ''}`);
   const models = useDirectory<Revision<MachineModel>>(
     kind === 'products' && data.data?.items.some(entity => !!(entity as Product).modelIds?.length) ? '/models' : null,
@@ -108,7 +109,7 @@ export function BuildDirectory({ kind }: { kind: Directory }) {
   const config = directories[kind];
   return <>
     <PageHeader eyebrow="PRODUCTTRACKR / DIRECTORY" title={config.title} description={config.description}
-      action={<button className="button primary" onClick={() => setCreating(true)}><Plus size={16} />New {config.singular}</button>} />
+      action={fullAccess && <button className="button primary" onClick={() => setCreating(true)}><Plus size={16} />New {config.singular}</button>} />
     <section className="panel bt-directory">
       <div className="bt-toolbar"><label className="search"><Search size={17} /><input aria-label={`Search ${config.title.toLowerCase()}`} placeholder={kind === 'products' ? 'Search by name or part number...' : 'Search by starting name...'} value={search} onChange={e => { setSearch(e.target.value); setOffset(0); }} /></label>
         {kind === 'contacts' && <select aria-label="Filter contacts by company" value={company} onChange={e => { setCompany(e.target.value); setOffset(0); }}>
@@ -118,7 +119,7 @@ export function BuildDirectory({ kind }: { kind: Directory }) {
       </div>
       {(data.error || suppliers.error || models.error) && <Alert>{data.error || suppliers.error || models.error}</Alert>}
       {data.loading ? <Loading /> : data.data && (!data.data.items.length ? <Empty title={`No ${config.title.toLowerCase()} ${search || company ? 'match' : 'yet'}`}
-        text={search || company ? kind === 'products' ? 'Try another name or part number.' : 'Try another name or company filter.' : `Add your first ${config.singular} to start connecting your manufacturing work.`} /> : <>
+        text={search || company ? kind === 'products' ? 'Try another name or part number.' : 'Try another name or company filter.' : fullAccess ? `Add your first ${config.singular} to start connecting your manufacturing work.` : `${config.title} will appear here.`} /> : <>
         <div className="table-scroll"><table><thead><tr><th>Name</th><th>{kind === 'products' ? 'Part number' : kind === 'suppliers' ? 'Type / relationship' : kind === 'contacts' ? 'Company supplier' : 'Description'}</th>{kind === 'products' && <><th>Models</th><th>Stock</th><th>Minimum</th></>}<th>{kind === 'products' ? 'Operations' : kind === 'contacts' || kind === 'suppliers' ? 'Contact details' : 'Updated'}</th><th><span className="sr-only">Open</span></th></tr></thead>
           <tbody>{data.data.items.map(entity => <tr key={entity.id}><td><Link className="record-title" to={link(kind, entity.id)}>{entity.name}</Link></td>
             <td>{kind === 'products' ? value(entity, 'partNumber') || 'Not added'
@@ -138,11 +139,12 @@ export function BuildDirectory({ kind }: { kind: Directory }) {
         <button className="icon-button" aria-label="Next page" disabled={offset + 50 >= data.data.total} onClick={() => setOffset(offset + 50)}><ChevronRight size={17} /></button>
       </div></div>}
     </section>
-    {creating && <MasterEditor kind={kind} supplierId={company} onClose={() => setCreating(false)} onSaved={id => navigate(link(kind, id))} />}
+    {fullAccess && creating && <MasterEditor kind={kind} supplierId={company} onClose={() => setCreating(false)} onSaved={id => navigate(link(kind, id))} />}
   </>;
 }
 
 function References({ data, kind }: { data: ManufacturingDetail; kind: Directory }) {
+  const fullAccess = useManufacturing().meta.permissions.includes('product.access');
   const supplierPage = kind === 'suppliers';
   const products = new Map(data.products.map(p => [p.id, p]));
   const operations = new Map(data.operations.map(o => [o.id, o]));
@@ -150,7 +152,7 @@ function References({ data, kind }: { data: ManufacturingDetail; kind: Directory
   const suppliers = new Map(data.suppliers.map(p => [p.id, p]));
   const contacts = new Map(data.contacts.map(c => [c.id, c]));
   return <section className="panel bt-directory"><div className="bt-panel-heading"><h2>Connected product operations</h2><span>{data.assignments.length} process links</span></div>
-    {!data.assignments.length ? <Empty title="No assignments yet" text="Assign this supplier or contact from a product's operation. Connections will appear here." />
+    {!data.assignments.length ? <Empty title="No assignments yet" text={fullAccess ? "Assign this supplier or contact from a product's operation. Connections will appear here." : 'Connections to product operations will appear here.'} />
       : <div className="table-scroll"><table><thead><tr><th>{supplierPage ? 'Product' : 'Product / operation'}</th><th>{supplierPage ? 'Operation' : 'Supplier'}</th><th>Contact</th><th>Assignment</th></tr></thead><tbody>
         {data.assignments.map(a => {
           const step = steps.get(a.stepId)!; const product = products.get(step.productId)!;
@@ -176,7 +178,8 @@ export function BuildDetail({ kind }: { kind: Directory }) {
   const [editingStock, setEditingStock] = useState(false);
   const [addingContact, setAddingContact] = useState(false);
   const [deletingOperation, setDeletingOperation] = useState(false);
-  const { refresh } = useManufacturing();
+  const { refresh, meta } = useManufacturing();
+  const fullAccess = meta.permissions.includes('product.access');
   if (resource.loading) return <Loading />;
   if (!resource.data) return <><Back to={`/manufacturing/${kind}`}>{directories[kind].title}</Back><Alert>{resource.error}</Alert><button className="button" onClick={refresh}>Try loading again</button></>;
   const data = resource.data, entity = data.entity;
@@ -184,7 +187,7 @@ export function BuildDetail({ kind }: { kind: Directory }) {
     <Back to={`/manufacturing/${kind}`}>{directories[kind].title}</Back>
     <PageHeader eyebrow={`PRODUCTTRACKR / ${directories[kind].singular.toUpperCase()}`} title={entity.name}
       description={kind === 'products' ? value(entity, 'partNumber') || 'Product manufacturing plan' : kind === 'suppliers' ? `${value(entity, 'type') === 'company' ? 'Company' : 'Independent individual'} · ${value(entity, 'relationship') === 'internal' ? 'In-house' : 'External supplier'}` : kind === 'contacts' ? value(entity, 'designation') || 'Company contact' : 'Reusable manufacturing operation'}
-      action={<div className="bt-record-actions">{kind === 'products' && <Link className="button primary" to={`/manufacturing/records/new?productId=${entity.id}`}><Plus size={15} />New manufacturing record</Link>}
+      action={fullAccess && <div className="bt-record-actions">{kind === 'products' && <Link className="button primary" to={`/manufacturing/records/new?productId=${entity.id}`}><Plus size={15} />New manufacturing record</Link>}
         {kind === 'products' && <button className="button" onClick={() => setEditingStock(true)}>Edit stock</button>}
         <button className="button" onClick={() => setEditing(true)}><Edit3 size={15} />Edit {directories[kind].singular}</button>
         {kind === 'operations' && <button className="button danger" disabled={!!data.steps.length}
@@ -197,18 +200,18 @@ export function BuildDetail({ kind }: { kind: Directory }) {
       {kind === 'products' && <div><dt>Models</dt><dd>{(entity as Product).modelIds?.length ? (entity as Product).modelIds!.map(id => models.items.find(m => m.entityId === id)?.data.name || 'Loading model...').join(', ') : 'Common'}</dd></div>}
       {kind === 'products' && <><div><dt>Stock quantity</dt><dd>{(entity as Product).stockQuantity ?? 'Not set'}</dd></div><div><dt>Minimum stock quantity</dt><dd>{(entity as Product).minimumStockQuantity ?? 'Not set'}</dd></div></>}
     </dl></section>
-    {kind === 'products' ? <><ProductFiles key={entity.id} productId={entity.id} /><ProductSteps data={data} /><ConnectedManufacturingRecords productId={entity.id} /><StockHistory productId={entity.id} /></>
+    {kind === 'products' ? <>{fullAccess && <ProductFiles key={entity.id} productId={entity.id} />}<ProductSteps data={data} /><ConnectedManufacturingRecords productId={entity.id} /><StockHistory productId={entity.id} /></>
       : kind === 'operations' ? <section className="panel bt-directory"><div className="bt-panel-heading"><h2>Products using this operation</h2><span>{data.steps.length} steps</span></div>
-        {!!data.steps.length && <p className="muted">Remove this operation from every product before deleting it. Existing manufacturing records keep their copied operations.</p>}
-        {!data.steps.length ? <Empty title="Not used yet" text="Add this operation to a product to connect its own suppliers and contacts." />
+        {fullAccess && !!data.steps.length && <p className="muted">Remove this operation from every product before deleting it. Existing manufacturing records keep their copied operations.</p>}
+        {!data.steps.length ? <Empty title="Not used yet" text={fullAccess ? 'Add this operation to a product to connect its own suppliers and contacts.' : 'Products using this operation will appear here.'} />
           : <div className="table-scroll"><table><thead><tr><th>Product</th><th>Step</th><th>Product-specific instructions</th></tr></thead><tbody>{data.steps.map(s => {
             const product = data.products.find(p => p.id === s.productId)!;
             return <tr key={s.id}><td><Link className="record-title" to={`${link('products', product.id)}#step-${s.id}`}>{product.name}</Link></td><td>{product.stepIds.indexOf(s.id) + 1}</td><td className="bt-text">{s.instructions || 'No instructions added'}</td></tr>;
           })}</tbody></table></div>}
       </section> : <>
         {kind === 'suppliers' && (entity as Supplier).type === 'company' && <section className="panel bt-directory"><div className="bt-panel-heading"><h2>Company contacts</h2>
-          <button className="button" onClick={() => setAddingContact(true)}><Plus size={15} />Add contact</button></div>
-          {!data.contacts.length ? <Empty title="No company contacts yet" text="Add people at this company, then choose the right contact for each assignment." />
+          {fullAccess && <button className="button" onClick={() => setAddingContact(true)}><Plus size={15} />Add contact</button>}</div>
+          {!data.contacts.length ? <Empty title="No company contacts yet" text={fullAccess ? 'Add people at this company, then choose the right contact for each assignment.' : 'Company contacts will appear here.'} />
             : <div className="table-scroll"><table><thead><tr><th>Name</th><th>Role / designation</th><th>Contact details</th></tr></thead><tbody>{data.contacts.map(c => <tr key={c.id}>
               <td><Link className="record-title" to={link('contacts', c.id)}>{c.name}</Link></td><td>{c.designation || 'Not added'}</td><td>{c.email || 'No email'}<span className="cell-sub">{c.phone || 'No phone'}</span></td>
             </tr>)}</tbody></table></div>}
@@ -216,10 +219,10 @@ export function BuildDetail({ kind }: { kind: Directory }) {
         {kind === 'suppliers' && <ConnectedManufacturingRecords supplierId={entity.id} />}
         <References data={data} kind={kind} />
       </>}
-    {editing && <MasterEditor kind={kind} entity={entity} onClose={() => setEditing(false)} />}
-    {editingStock && <StockEditor key={entity.version} product={entity as Product} close={() => setEditingStock(false)} />}
-    {addingContact && <MasterEditor kind="contacts" supplierId={entity.id} onClose={() => setAddingContact(false)} />}
-    {deletingOperation && <OperationRemoval operation={entity as Operation} onClose={() => setDeletingOperation(false)} />}
+    {fullAccess && editing && <MasterEditor kind={kind} entity={entity} onClose={() => setEditing(false)} />}
+    {fullAccess && editingStock && <StockEditor key={entity.version} product={entity as Product} close={() => setEditingStock(false)} />}
+    {fullAccess && addingContact && <MasterEditor kind="contacts" supplierId={entity.id} onClose={() => setAddingContact(false)} />}
+    {fullAccess && deletingOperation && <OperationRemoval operation={entity as Operation} onClose={() => setDeletingOperation(false)} />}
   </>;
 }
 
@@ -341,6 +344,7 @@ function RemoveAssignment({ step, assignment, assignments, suppliers, onClose }:
 }
 
 function ProductSteps({ data }: { data: ManufacturingDetail }) {
+  const fullAccess = useManufacturing().meta.permissions.includes('product.access');
   const product = data.entity as Product;
   const tools = useManufacturingDirectory('tools');
   const [editor, setEditor] = useState<{ type: 'step' | 'assign' | 'remove' | 'remove-step'; step?: ProductOperation; assignment?: SupplierAssignment } | null>(null);
@@ -352,43 +356,43 @@ function ProductSteps({ data }: { data: ManufacturingDetail }) {
   };
   return <section className="bt-product-steps">
     <div className="bt-section-heading"><div><h2>Manufacturing operations</h2><p>This reusable process defines the route and linked supplier choices. Actual assignments and progress belong to manufacturing records.</p></div>
-      <button className="button primary" disabled={disabled} onClick={() => setEditor({ type: 'step' })}><Plus size={16} />Add operation</button></div>
-    {action.error && <Alert>{action.error}{action.unconfirmed && <> <button className="text-button" disabled={action.busy} onClick={() => void action.retry()}>Retry same change</button></>}</Alert>}
+      {fullAccess && <button className="button primary" disabled={disabled} onClick={() => setEditor({ type: 'step' })}><Plus size={16} />Add operation</button>}</div>
+    {fullAccess && action.error && <Alert>{action.error}{action.unconfirmed && <> <button className="text-button" disabled={action.busy} onClick={() => void action.retry()}>Retry same change</button></>}</Alert>}
     {tools.error && <Alert>{tools.error}</Alert>}
-    {!data.steps.length ? <section className="panel"><Empty title="Build this product's process" text="Add the operations in manufacturing order, then connect the companies and people carrying them out." /></section>
+    {!data.steps.length ? <section className="panel"><Empty title={fullAccess ? "Build this product's process" : 'No operations yet'} text={fullAccess ? 'Add the operations in manufacturing order, then connect the companies and people carrying them out.' : 'Manufacturing operations will appear here in order.'} /></section>
       : <div className="bt-steps">{data.steps.map((step, index) => {
         const operation = data.operations.find(o => o.id === step.operationId)!;
         const assignments = data.assignments.filter(a => a.stepId === step.id);
         return <article className="panel bt-step" key={step.id} id={`step-${step.id}`}>
           <div className="bt-step-heading"><span className="bt-step-number">{String(index + 1).padStart(2, '0')}</span><div><Link className="bt-operation-link" to={link('operations', operation.id)}>{operation.name}</Link>
-            <p>{step.instructions || 'No product-specific instructions added.'}</p></div><div className="bt-step-controls">
+            <p>{step.instructions || 'No product-specific instructions added.'}</p></div>{fullAccess && <div className="bt-step-controls">
             <button className="icon-button" disabled={disabled || !index} aria-label={`Move ${operation.name} up`} onClick={() => reorder(index, -1)}><ArrowUp size={16} /></button>
             <button className="icon-button" disabled={disabled || index === data.steps.length - 1} aria-label={`Move ${operation.name} down`} onClick={() => reorder(index, 1)}><ArrowDown size={16} /></button>
             <button className="icon-button" disabled={disabled} aria-label={`Edit ${operation.name} instructions`} onClick={() => setEditor({ type: 'step', step })}><Edit3 size={16} /></button>
             <button className="icon-button" disabled={disabled} aria-label={`Remove ${operation.name} from product`} onClick={() => setEditor({ type: 'remove-step', step })}><Trash2 size={16} /></button>
-          </div></div>
+          </div>}</div>
           {!!step.toolIds?.length && <div className="bt-step-tools"><strong>Required tools</strong>
             {tools.loading ? <p className="muted">Loading tools...</p> : <ToolList tools={step.toolIds.map(id => tools.items.find(tool => tool.id === id)).filter((tool): tool is ManufacturingTool => !!tool)} />}
           </div>}
-          {!assignments.length ? <div className="bt-unassigned">No supplier linked. Add the companies or people eligible to perform this operation.</div>
-            : <div className="table-scroll"><table><thead><tr><th>Linked supplier</th><th>Company contact</th><th>Process link</th><th>Actions</th></tr></thead><tbody>{assignments.map(assignment => {
+          {!assignments.length ? <div className="bt-unassigned">No supplier linked.{fullAccess && ' Add the companies or people eligible to perform this operation.'}</div>
+            : <div className="table-scroll"><table><thead><tr><th>Linked supplier</th><th>Company contact</th><th>Process link</th>{fullAccess && <th>Actions</th>}</tr></thead><tbody>{assignments.map(assignment => {
               const supplier = data.suppliers.find(p => p.id === assignment.supplierId)!;
               const contact = data.contacts.find(c => c.id === assignment.contactId);
               const primary = step.primaryAssignmentId === assignment.id;
               return <tr key={assignment.id}><td><Link className="record-title" to={link('suppliers', supplier.id)}>{supplier.name}</Link>
                 <span className="cell-sub">{supplier.type === 'individual' ? 'Independent individual' : supplier.relationship === 'internal' ? 'In-house company' : 'Company'}{assignment.notes && ` · ${assignment.notes}`}</span></td>
                 <td>{contact ? <><Link to={link('contacts', contact.id)}>{contact.name}</Link><span className="cell-sub">{[contact.designation, contact.email, contact.phone].filter(Boolean).join(' · ')}</span></> : supplier.type === 'individual' ? <span>{[supplier.email, supplier.phone].filter(Boolean).join(' · ') || 'On supplier record'}</span> : 'Not selected'}</td>
-                <td>{primary ? <span className="bt-primary"><Star size={13} />Primary</span> : <button className="text-button" disabled={disabled} onClick={() => void action.save(`/steps/${step.id}/primary`, { assignmentId: assignment.id }, step.version, step.id)}>Make primary</button>}</td>
-                <td><div className="bt-row-actions"><button className="icon-button" disabled={disabled} aria-label={`Edit ${supplier.name} assignment`} onClick={() => setEditor({ type: 'assign', step, assignment })}><Edit3 size={15} /></button>
-                  <button className="icon-button" disabled={disabled} aria-label={`Remove ${supplier.name} assignment`} onClick={() => setEditor({ type: 'remove', step, assignment })}><Trash2 size={15} /></button></div></td>
+                <td>{primary ? <span className="bt-primary"><Star size={13} />Primary</span> : fullAccess ? <button className="text-button" disabled={disabled} onClick={() => void action.save(`/steps/${step.id}/primary`, { assignmentId: assignment.id }, step.version, step.id)}>Make primary</button> : 'Additional linked supplier'}</td>
+                {fullAccess && <td><div className="bt-row-actions"><button className="icon-button" disabled={disabled} aria-label={`Edit ${supplier.name} assignment`} onClick={() => setEditor({ type: 'assign', step, assignment })}><Edit3 size={15} /></button>
+                  <button className="icon-button" disabled={disabled} aria-label={`Remove ${supplier.name} assignment`} onClick={() => setEditor({ type: 'remove', step, assignment })}><Trash2 size={15} /></button></div></td>}
               </tr>;
             })}</tbody></table></div>}
-          <div className="bt-step-footer"><span>{assignments.length} linked supplier{assignments.length === 1 ? '' : 's'}</span><button className="button" disabled={disabled} onClick={() => setEditor({ type: 'assign', step })}><Plus size={15} />Assign supplier</button></div>
+          <div className="bt-step-footer"><span>{assignments.length} linked supplier{assignments.length === 1 ? '' : 's'}</span>{fullAccess && <button className="button" disabled={disabled} onClick={() => setEditor({ type: 'assign', step })}><Plus size={15} />Assign supplier</button>}</div>
         </article>;
       })}</div>}
-    {editor?.type === 'step' && <StepEditor product={product} step={editor.step} onClose={() => setEditor(null)} />}
-    {editor?.type === 'assign' && <AssignmentEditor step={editor.step!} assignment={editor.assignment} onClose={() => setEditor(null)} />}
-    {editor?.type === 'remove' && <RemoveAssignment step={editor.step!} assignment={editor.assignment!} assignments={data.assignments.filter(a => a.stepId === editor.step!.id)} suppliers={data.suppliers} onClose={() => setEditor(null)} />}
-    {editor?.type === 'remove-step' && <OperationRemoval product={product} step={editor.step!} operation={data.operations.find(o => o.id === editor.step!.operationId)!} onClose={() => setEditor(null)} />}
+    {fullAccess && editor?.type === 'step' && <StepEditor product={product} step={editor.step} onClose={() => setEditor(null)} />}
+    {fullAccess && editor?.type === 'assign' && <AssignmentEditor step={editor.step!} assignment={editor.assignment} onClose={() => setEditor(null)} />}
+    {fullAccess && editor?.type === 'remove' && <RemoveAssignment step={editor.step!} assignment={editor.assignment!} assignments={data.assignments.filter(a => a.stepId === editor.step!.id)} suppliers={data.suppliers} onClose={() => setEditor(null)} />}
+    {fullAccess && editor?.type === 'remove-step' && <OperationRemoval product={product} step={editor.step!} operation={data.operations.find(o => o.id === editor.step!.operationId)!} onClose={() => setEditor(null)} />}
   </section>;
 }

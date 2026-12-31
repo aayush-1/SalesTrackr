@@ -1,9 +1,9 @@
 import { ArchiveX, ArrowUpRight, CheckCheck, ClipboardList, Leaf, Plus } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import { useResource } from '../api';
 import { Alert, Completeness, Loading, PageHeader } from '../components';
 import type { ServiceView } from '../service-types';
-import type { Dashboard } from '../types';
+import type { Dashboard, Me } from '../types';
 import { ServiceGate } from './services';
 
 export function ServiceOverviewPage() {
@@ -11,6 +11,7 @@ export function ServiceOverviewPage() {
 }
 
 function ServiceOverview() {
+  const fullAccess = useOutletContext<Me>().permissions.includes('service.access');
   const { data, error, loading } = useResource<Dashboard>('/service-records/summary');
   const cards: readonly [ServiceView, string, typeof Leaf, string, string][] = [
     ['leads', 'New service leads', Leaf, 'teal', 'Service enquiries waiting to start'],
@@ -21,7 +22,7 @@ function ServiceOverview() {
   return <>
     <PageHeader eyebrow="SERVICETRACKR / OVERVIEW" title="Service overview"
       description="Your engineers, customer visits and next service plans in one place."
-      action={<Link className="button primary" to="/service/records/new"><Plus size={17} />New service record</Link>} />
+      action={fullAccess && <Link className="button primary" to="/service/records/new"><Plus size={17} />New service record</Link>} />
     <section aria-labelledby="service-overview-heading">
       <div className="section-heading"><div><h2 id="service-overview-heading">Your service pipeline</h2><p>Current service status counts across all dates.</p></div></div>
       {error && <Alert>{error}</Alert>}{loading && <Loading />}

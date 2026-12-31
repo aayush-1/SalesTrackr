@@ -9,6 +9,7 @@ import { engineerTypes, serviceCoverage, serviceIssues, serviceStages, serviceVi
 import type { Engineer, ServiceRecord, ServiceView, ServiceWorkspace } from '../service-types';
 import { machineLabel, useDirectory } from './sales-parts';
 import { ServiceReports } from './service-reports';
+import { canOpen } from '../workspace-switcher';
 
 const options = (values: Record<string, string>) => Object.entries(values).map(([key, label]) => <option key={key} value={key}>{label}</option>);
 const reference = (id: string) => `SR-${id.slice(0, 12)}`;
@@ -40,11 +41,12 @@ export function ServicePagination({ offset, total, change, size = 25 }: { offset
 
 export function EngineersPage() { return <ServiceGate><Engineers /></ServiceGate>; }
 function Engineers() {
+  const fullAccess = useOutletContext<Me>().permissions.includes('service.access');
   const [search, setSearch] = useState(''), [type, setType] = useState(''), [active, setActive] = useState('true');
   const [offset, setOffset] = useState(0), [editing, setEditing] = useState<Revision<Engineer> | 'new' | null>(null);
   const resource = useResource<Page<Engineer>>(`/engineers?${new URLSearchParams({ search, engineerType: type, active, offset: String(offset), limit: '25' })}`);
   return <><PageHeader eyebrow="SERVICE DIRECTORY" title="Engineers" description="Service engineers and their contact details. Inactive engineers remain in historical assignments."
-    action={<button className="button primary" onClick={() => setEditing('new')}>Add engineer</button>} />
+    action={fullAccess && <button className="button primary" onClick={() => setEditing('new')}>Add engineer</button>} />
     <div className="panel details-panel"><div className="form-grid">
       <Field label="Search engineers"><input value={search} onChange={event => { setSearch(event.target.value); setOffset(0); }} /></Field>
       <Field label="Engineer type"><select value={type} onChange={event => { setType(event.target.value); setOffset(0); }}><option value="">All types</option>{options(engineerTypes)}</select></Field>
@@ -52,7 +54,7 @@ function Engineers() {
     </div></div>
     {resource.error && <Alert>{resource.error}</Alert>}{resource.loading && <Loading />}
     {resource.data && <section className="panel"><Completeness meta={resource.data} />{!resource.data.total ? <Empty title="No engineers found" text="Add an engineer or adjust the filters." /> : <div className="table-scroll"><table aria-label="Engineers"><thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Type</th><th>Status</th><th>Actions</th></tr></thead>
-      <tbody>{resource.data.items.map(row => <tr key={row.entityId}><td>{row.data.name}</td><td>{row.data.phone}</td><td>{row.data.email || 'Not added'}</td><td>{engineerTypes[row.data.engineerType]}</td><td>{row.data.active ? 'Active' : 'Inactive'}</td><td><button className="text-button" onClick={() => setEditing(row)}>Edit {row.data.name}</button></td></tr>)}</tbody></table></div>}
+      <tbody>{resource.data.items.map(row => <tr key={row.entityId}><td>{row.data.name}</td><td>{row.data.phone}</td><td>{row.data.email || 'Not added'}</td><td>{engineerTypes[row.data.engineerType]}</td><td>{row.data.active ? 'Active' : 'Inactive'}</td><td>{fullAccess && <button className="text-button" onClick={() => setEditing(row)}>Edit {row.data.name}</button>}</td></tr>)}</tbody></table></div>}
       <ServicePagination offset={offset} total={resource.data.total} change={setOffset} /></section>}
     {editing && <EngineerEditor row={editing === 'new' ? undefined : editing} close={() => setEditing(null)} />}
   </>;
@@ -76,11 +78,12 @@ function EngineerEditor({ row, close }: { row?: Revision<Engineer>; close: () =>
 }
 
 export function ServiceRecordsPage() {
+  const fullAccess = useOutletContext<Me>().permissions.includes('service.access');
   const { view } = useParams();
   if (view && !Object.hasOwn(serviceViews, view)) return <Alert>Unknown service view.</Alert>;
   const selected = view as ServiceView | undefined, spec = selected ? serviceViews[selected] : undefined;
   return <ServiceGate><PageHeader eyebrow="SERVICE WORKSPACE" title={spec?.title || 'Service Records'} description={spec?.description || 'Customer visits, engineers on duty and service reports.'}
-    action={<Link className="button primary" to="/service/records/new">New service record</Link>} /><ServiceList key={selected || 'all'} view={selected} /></ServiceGate>;
+    action={fullAccess && <Link className="button primary" to="/service/records/new">New service record</Link>} /><ServiceList key={selected || 'all'} view={selected} /></ServiceGate>;
 }
 export function ServiceList({ accountId, view }: { accountId?: string; view?: ServiceView }) {
   const spec = view ? serviceViews[view] : undefined;
@@ -100,9 +103,14 @@ export function ServiceList({ accountId, view }: { accountId?: string; view?: Se
     {resource.data && <section className="panel"><Completeness meta={resource.data} />{resource.data.total ? <ServiceTable rows={resource.data.items} /> : <Empty title="No service records found" text="Create a service record or adjust the filters." />}
       <ServicePagination offset={offset} total={resource.data.total} change={setOffset} /></section>}</>;
 }
+export function ServiceCustomer({ id, name }: { id: string; name?: string }) {
+  const me = useOutletContext<Me>();
+  return canOpen(me.permissions, 'sales') ? <Link to={`/accounts/${id}`}>{name}</Link> : name;
+}
+
 function ServiceTable({ rows }: { rows: Revision<ServiceRecord>[] }) {
   return <div className="table-scroll"><table aria-label="Service records"><thead><tr><th>Service</th><th>Customer</th><th>Machine</th><th>Issue</th><th>Coverage</th><th>Stage</th><th>Started</th><th>Finished</th><th>Engineers</th></tr></thead><tbody>
-    {rows.map(row => <tr key={row.entityId}><td><Link to={`/service/records/${row.entityId}`}>{reference(row.entityId)}</Link></td><td><Link to={`/accounts/${row.data.accountId}`}>{row.accountName}</Link></td><td>{row.data.machineName || 'Common'}</td><td>{serviceIssues[row.data.issueType]}</td><td>{serviceCoverage[row.data.coverage]}</td><td>{row.data.discarded ? 'Discarded' : serviceStages[row.data.status]}</td><td>{formatDate(row.data.startOn)}</td><td>{formatDate(row.data.finishedOn)}</td><td>{row.data.engineers.map(e => e.name).join(', ') || 'Unassigned'}</td></tr>)}
+    {rows.map(row => <tr key={row.entityId}><td><Link to={`/service/records/${row.entityId}`}>{reference(row.entityId)}</Link></td><td><ServiceCustomer id={row.data.accountId} name={row.accountName} /></td><td>{row.data.machineName || 'Common'}</td><td>{serviceIssues[row.data.issueType]}</td><td>{serviceCoverage[row.data.coverage]}</td><td>{row.data.discarded ? 'Discarded' : serviceStages[row.data.status]}</td><td>{formatDate(row.data.startOn)}</td><td>{formatDate(row.data.finishedOn)}</td><td>{row.data.engineers.map(e => e.name).join(', ') || 'Unassigned'}</td></tr>)}
   </tbody></table></div>;
 }
 
@@ -169,6 +177,7 @@ export function CustomerPicker({ id, 'aria-describedby': describedBy, value, onC
   </div>;
 }
 function ServiceEditor({ row, close }: { row?: Revision<ServiceRecord>; close?: () => void }) {
+  const fullAccess = useOutletContext<Me>().permissions.includes('service.access');
   const [params] = useSearchParams(), navigate = useNavigate();
   const accounts = useDirectory<Revision<Account>>('/accounts'), engineers = useDirectory<Revision<Engineer>>('/engineers?active=all');
   const [account, setAccount] = useState(row?.data.accountId || params.get('accountId') || '');
@@ -196,13 +205,14 @@ function ServiceEditor({ row, close }: { row?: Revision<ServiceRecord>; close?: 
     <Field label="Issue description" wide><textarea name="issueDescription" maxLength={10000} rows={3} defaultValue={row?.data.issueDescription} /></Field>
     <Field label="Activities performed" hint="Describe work and spares used. No inventory is deducted." wide><textarea name="activities" maxLength={10000} rows={4} defaultValue={row?.data.activities} /></Field>
     <Field label="Suggestion / next service plan" hint="Duration, parts life, or recommended maintenance." wide><textarea name="suggestion" maxLength={10000} rows={3} defaultValue={row?.data.suggestion} /></Field>
-    <Field label="Next service date" hint="A new date on a completed record adds a separate plan. Existing plans are not changed."><input name="nextServiceOn" type="date" defaultValue={row?.data.nextServiceOn || ''} /></Field>
+    <Field label="Next service date" hint={fullAccess ? 'A new date on a completed record adds a separate plan. Existing plans are not changed.' : 'Scheduling requires full ServiceTrackr access.'}><input name="nextServiceOn" type="date" readOnly={!fullAccess} defaultValue={row?.data.nextServiceOn || ''} /></Field>
     <Field label="Customer feedback" wide><textarea name="customerFeedback" maxLength={10000} rows={3} defaultValue={row?.data.customerFeedback} /></Field>
   </div>{save.error && <Alert>{save.error}</Alert>}<div className="form-footer"><SaveButton busy={save.busy} disabled={accounts.loading || engineers.loading || !!accounts.error || !!engineers.error}>{row ? 'Save service' : 'Create service record'}</SaveButton></div></TrackedForm>;
 }
 
 export function ServiceDetailPage() { return <ServiceGate><ServiceDetail /></ServiceGate>; }
 function ServiceDetail() {
+  const fullAccess = useOutletContext<Me>().permissions.includes('service.access');
   const { id } = useParams();
   const resource = useResource<ServiceWorkspace>(`/service-records/${id}/detail`);
   const [action, setAction] = useState<'edit' | 'stage' | 'correct' | 'discard' | null>(null);
@@ -219,10 +229,10 @@ function ServiceDetail() {
         <section className="panel details-panel"><ol className="stages service-stages" aria-label="Service stages">{Object.entries(serviceStages).map(([stage, label], index) => <li key={stage} className={data.status === stage ? 'current reached' : ''}><div className="stage-circle">{index + 1}</div><strong>{label}</strong><small>{stage === 'in_progress' ? formatDate(data.startOn) : stage === 'completed' ? formatDate(data.finishedOn) : 'Service enquiry'}</small></li>)}</ol>
           {!data.discarded && <div className="timeline-actions"><button className="text-button" onClick={() => setAction('correct')}>Correct stage / dates or reopen</button>{data.status !== 'completed' && <button className="button primary" onClick={() => setAction('stage')}>{data.status === 'lead' ? 'Start service' : 'Complete service'}</button>}</div>}
         </section><section className="panel details-panel"><dl className="details-grid">
-          <div><dt>Customer</dt><dd><Link to={`/accounts/${data.accountId}`}>{row.accountName}</Link></dd></div><div><dt className="service-field-heading">Machine {editField('machineId')}</dt><dd>{data.machineName || 'Common'}</dd></div>
+          <div><dt>Customer</dt><dd><ServiceCustomer id={data.accountId} name={row.accountName} /></dd></div><div><dt className="service-field-heading">Machine {editField('machineId')}</dt><dd>{data.machineName || 'Common'}</dd></div>
           <div><dt className="service-field-heading">Type of issue {editField('issueType')}</dt><dd>{serviceIssues[data.issueType]}</dd></div><div><dt className="service-field-heading">Service coverage {editField('coverage')}</dt><dd>{serviceCoverage[data.coverage]}</dd></div>
           <div><dt className="service-field-heading">Engineers on duty {editField('engineerIds')}</dt><dd>{data.engineers.length ? data.engineers.map(e => <div key={e.id}>{e.name} - {engineerTypes[e.engineerType]}{resource.data!.related.engineers.find(current => current.entityId === e.id)?.data.active === false ? ' (Inactive)' : ''}</div>) : 'Unassigned'}</dd></div>
-          <div><dt className="service-field-heading">Next service date {editField('nextServiceOn')}</dt><dd>{formatDate(data.nextServiceOn)}{data.nextServiceOn && <> - <Link to="/service/next-service">Current plans</Link></>}</dd></div>
+          <div><dt className="service-field-heading">Next service date {fullAccess && editField('nextServiceOn')}</dt><dd>{formatDate(data.nextServiceOn)}{data.nextServiceOn && <> - <Link to="/service/next-service">Current plans</Link></>}</dd></div>
         </dl>{(['issueDescription', 'activities', 'suggestion', 'customerFeedback'] as const).map(field => <section key={field} className="service-note" aria-labelledby={`service-note-${field}`}>
           <div className="service-field-heading"><h3 id={`service-note-${field}`}>{serviceFieldLabels[field]}</h3>{editField(field)}</div>
           <p className="pre-wrap">{data[field] || 'Not added'}</p>
@@ -289,7 +299,7 @@ function ServiceAction({ row, action, close }: { row: Revision<ServiceRecord>; a
       <Field label="Actual finish date *"><input type="date" name="finishedOn" required max={me.today} defaultValue={row.data.finishedOn || me.today} /></Field>
       <Field label="Activities performed *" wide><textarea name="activities" required maxLength={10000} rows={4} defaultValue={row.data.activities} /></Field>
       <Field label="Suggestion / next service plan" wide><textarea name="suggestion" maxLength={10000} defaultValue={row.data.suggestion} /></Field>
-      <Field label="Next service date" hint="Adds a standalone plan on completion. Leaving this blank does not remove any existing plans."><input name="nextServiceOn" type="date" defaultValue={row.data.nextServiceOn || ''} /></Field>
+      <Field label="Next service date" hint={me.permissions.includes('service.access') ? 'Adds a standalone plan on completion. Leaving this blank does not remove any existing plans.' : 'Scheduling requires full ServiceTrackr access.'}><input name="nextServiceOn" type="date" readOnly={!me.permissions.includes('service.access')} defaultValue={row.data.nextServiceOn || ''} /></Field>
     </>}
     {action !== 'stage' && <Field label="Reason *" wide><textarea name="reason" required maxLength={10000} /></Field>}
   </div>{save.error && <Alert>{save.error}</Alert>}<div className="form-footer"><SaveButton busy={save.busy}>Confirm {action === 'discard' ? 'discard' : 'service stage'}</SaveButton></div></TrackedForm>;

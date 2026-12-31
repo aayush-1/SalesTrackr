@@ -1,13 +1,13 @@
 import { useContext, useEffect, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, List, Plus, X } from 'lucide-react';
-import { Link, useOutletContext } from 'react-router-dom';
+import { useOutletContext } from 'react-router-dom';
 import { api, RefreshContext, useResource, useSave } from '../api';
 import { Alert, Completeness, Empty, Field, Loading, Modal, PageHeader, SaveButton, TrackedForm, markFormSaved } from '../components';
 import type { Account, Me, Meta, Revision } from '../types';
 import { formatDate } from '../types';
 import type { ManualServicePlan, NextService } from '../service-types';
 import { machineLabel, useDirectory } from './sales-parts';
-import { CustomerPicker, ServiceGate, ServicePagination } from './services';
+import { CustomerPicker, ServiceCustomer, ServiceGate, ServicePagination } from './services';
 
 type PlanSeed = { entityId?: string; revisionId?: string; accountId?: string; machineId?: string; nextServiceOn?: string; suggestion?: string };
 const planStatuses = { scheduled: 'Scheduled', completed: 'Completed', cancelled: 'Cancelled' };
@@ -72,7 +72,7 @@ function NextServicePlans() {
   return <><PageHeader eyebrow="SERVICE PLANNING" title="Next Service"
     description={`Schedule any number of separate days for a customer or machine. Plans and service records are managed independently. Today: ${formatDate(me.today)}.`}
     action={<div className="service-plan-actions"><button className="button" onClick={() => refresh()}>Refresh plans</button>
-      <button className="button primary" onClick={() => setEditing(seed())}><Plus size={16} />Add service plan</button></div>} />
+      {me.permissions.includes('service.access') && <button className="button primary" onClick={() => setEditing(seed())}><Plus size={16} />Add service plan</button>}</div>} />
     <section className="panel details-panel" aria-label="Service plan filters"><div className="form-grid">
       <Field label="Customer"><select value={filters.accountId || ''} onChange={e => update('accountId', e.target.value)}><option value="">All customers</option>{accounts.items.map(row => <option key={row.entityId} value={row.entityId}>{row.data.name}</option>)}</select></Field>
       <Field label="Machine"><select value={filters.machineId || ''} onChange={e => update('machineId', e.target.value)}><option value="">All machines / Common</option><option value="common">Common</option>{machines.map(m => <option key={m.id} value={m.id}>{machineLabel(m)}</option>)}</select></Field>
@@ -104,7 +104,7 @@ function NextServicePlans() {
         {calendar.loading ? <Loading /> : !calendar.error && <ServiceCalendar month={month} day={day} today={me.today} rows={calendar.items} select={setDay} />}
       </section>
         {!calendar.loading && !calendar.error && <section className="panel" aria-label="Selected day services">
-          <div className="section-heading"><h2>Services on {formatDate(day)}</h2><button className="text-button" onClick={() => setEditing(seed(day))}>Add service on this day</button></div>
+          <div className="section-heading"><h2>Services on {formatDate(day)}</h2>{me.permissions.includes('service.access') && <button className="text-button" onClick={() => setEditing(seed(day))}>Add service on this day</button>}</div>
           <PlanTable rows={calendar.items.filter(row => row.nextServiceOn === day)} edit={setEditing} change={(row, status) => setChanging({ row, status })} />
         </section>}</>}
     {editing && <ManualPlanEditor seed={editing} close={() => setEditing(null)} />}
@@ -116,7 +116,7 @@ function PlanTable({ rows, edit, change }: { rows: NextService[]; edit: (row: Ne
   if (!rows.length) return <Empty title="No scheduled service" text="Add a service plan directly, or record the next date when completing a visit." />;
   return <div className="table-scroll"><table className="service-plan-table" aria-label="Next Service"><thead><tr><th>Planned date</th><th>Status</th><th>Customer</th><th>Machine</th><th>Suggestion</th><th>Actions</th></tr></thead>
     <tbody>{rows.map(row => <tr key={row.entityId}><td>{formatDate(row.nextServiceOn)}</td><td>{row.status !== 'scheduled' ? planStatuses[row.status] : row.due === 'today' ? 'Due today' : row.due === 'overdue' ? 'Overdue' : 'Upcoming'}</td>
-      <td><Link to={`/accounts/${row.accountId}`}>{row.accountName}</Link></td><td>{row.machineName || 'Common'}</td><td className="pre-wrap">{row.suggestion || 'Not added'}</td>
+      <td><ServiceCustomer id={row.accountId} name={row.accountName} /></td><td>{row.machineName || 'Common'}</td><td className="pre-wrap">{row.suggestion || 'Not added'}</td>
       <td><div className="service-plan-actions"><button className="text-button" onClick={() => edit(row)}>Change date / notes</button>
         {row.status === 'scheduled' ? <><button className="text-button" onClick={() => change(row, 'completed')}>Mark completed</button>
           <button className="text-button" onClick={() => change(row, 'cancelled')}>Cancel plan</button></>

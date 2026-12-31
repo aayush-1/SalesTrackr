@@ -29,6 +29,101 @@ async function advance(page: Page, stage: string) {
   await expect(page.locator('.stages .current strong')).toHaveText(stage);
 }
 
+test('updates only allows existing records across Trackrs but not directory edits or creation', async ({ page, request, context, baseURL }) => {
+  const name = `Updates ${Date.now()}`;
+  const account = await sales(request, 'account', { name });
+  const record = await sales(request, 'record', { accountId: account.entityId });
+  const service = { accountId: account.entityId, issueType: 'breakdown', coverage: 'complimentary' };
+  const visit = await sales(request, 'service-record', service);
+  const product = await manufacturing(request, '/products', { name, partNumber: name, stockQuantity: 10, minimumStockQuantity: 0 });
+  const operationId = await manufacturing(request, '/operations', { name });
+  const step = await manufacturing(request, `/products/${product}/steps`, { operationId }, 1);
+  const supplierId = await manufacturing(request, '/suppliers', { name, relationship: 'internal' });
+  await manufacturing(request, `/steps/${step}/assignments`, { supplierId }, 1);
+  const { sourceToken } = await (await request.get(`/api/manufacturing/records/preview/${product}`)).json();
+  const job = await manufacturing(request, '/records', { productId: product, sourceToken, quantity: 1 });
+  await page.goto('/settings?tab=access');
+  await page.getByRole('button', { name: 'Create role' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Role name').fill(name);
+  for (const label of ['SalesTrackr', 'ServiceTrackr', 'ProductTrackr']) {
+    const choice = dialog.getByLabel(label);
+    await expect(choice).toHaveValue('');
+    await choice.selectOption({ label: 'Update existing records only' });
+  }
+  await dialog.getByRole('button', { name: 'Save role' }).click();
+  await expect(page.getByText(`Saved role: ${name}.`)).toBeVisible();
+  const email = 'editor@gmail.com';
+  await page.getByRole('button', { name: 'Add user' }).click();
+  await dialog.getByLabel('Google email').fill(email);
+  await dialog.getByLabel(name).check();
+  await dialog.getByRole('button', { name: 'Save access' }).click();
+  await expect(page.getByText(`Saved access for ${email}.`)).toBeVisible();
+  await context.addCookies([{ name: `trackr-demo-${new URL(baseURL!).port}`, value: email, url: baseURL! }]);
+  const { generation } = await (await page.request.get('/api/me')).json();
+  const headers = { 'X-SalesTrackr-Request': '1', 'X-SalesTrackr-Generation': generation };
+  for (const [path, row, data, label] of [
+    ['records', record, { accountId: account.entityId, notes: name }, 'Edit details'],
+    ['service-records', visit, { ...service, issueDescription: name }, 'Edit service'],
+  ] as const) {
+    await page.goto(`/${path === 'records' ? 'records' : 'service/records'}/${row.entityId}`);
+    await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible();
+    await expect(page.locator('input[type=file]')).toHaveCount(0);
+    const body = { writeId: id(), entityId: row.entityId, baseRevision: row.id, data };
+    const result = await page.request.patch(`/api/${path}/${row.entityId}`, { headers, data: body });
+    expect(result.ok(), await result.text()).toBe(true);
+    expect((await result.json()).revision.data).toMatchObject(data);
+    expect((await page.request.post(`/api/${path}`, { headers, data: { writeId: id(), entityId: id(), data } })).status()).toBe(403);
+  }
+  await page.goto(`/manufacturing/records/${job}`);
+  await expect(page.getByRole('button', { name: 'Correct quantity' })).toBeVisible();
+  await manufacturing(page.request, `/records/${job}/quantity`, { quantity: 2, reason: name }, 1, job);
+  for (const path of [`/accounts/${account.entityId}`, `/manufacturing/products/${product}`]) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name, exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Edit account|Edit product|Edit stock|Add machine|Add contact|Add operation/ })).toHaveCount(0);
+    await expect(page.locator('a[href*="/new"]')).toHaveCount(0);
+  }
+  for (const path of ['/accounts/new', '/international/new', '/records/new', '/service/records/new', '/manufacturing/records/new']) {
+    await page.goto(path);
+    await expect(page).not.toHaveURL(/new$/);
+  }
+});
+
+test('shortages keep data visible without links to unassigned Trackrs', async ({ page, request }) => {
+  const name = `Restricted roller ${Date.now()}`;
+  const productId = await manufacturing(request, '/products', {
+    name, partNumber: 'ACCESS-INV', stockQuantity: 1, minimumStockQuantity: 0,
+  });
+  const customer = `Restricted customer ${Date.now()}`;
+  const account = await sales(request, 'account', { name: customer });
+  await sales(request, 'record', {
+    accountId: account.entityId, parts: [{ id: id(), productId, quantity: 3 }],
+  });
+  for (const [path, endpoint, permission] of [
+    ['/order-shortages', '/me', 'sales.access'],
+    ['/manufacturing/order-shortages', '/manufacturing/meta', 'product.access'],
+  ]) {
+    await page.route(`**/api${endpoint}`, async route => {
+      const response = await route.fetch();
+      await route.fulfill({ json: { ...await response.json(), isAdmin: false, isOwner: false, permissions: [permission] } });
+    });
+    await page.goto(path);
+    const row = page.getByRole('row').filter({ hasText: name });
+    await expect(row).toBeVisible();
+    if (permission === 'sales.access') await expect(row.getByRole('link')).toHaveCount(0);
+    else await expect(row.getByRole('link', { name })).toBeVisible();
+    await row.getByRole('button', { name: /sales records/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(customer);
+    await expect(dialog.getByRole('link', { name: customer })).toHaveCount(permission === 'sales.access' ? 1 : 0);
+  }
+  const product = (await (await request.get(`/api/manufacturing/products/${productId}`)).json()).entity;
+  await manufacturing(request, `/products/${productId}/stock`, {
+    stockQuantity: 3, minimumStockQuantity: 0, reason: 'Clear access test shortage',
+  }, product.version, productId);
+});
+
 test('stock reports download PDFs in both workspaces and show recoverable errors', async ({ page, request }) => {
   const productId = await manufacturing(request, '/products', {
     name: `PDF inventory ${Date.now()}`, partNumber: 'PDF-INV', stockQuantity: 1, minimumStockQuantity: 5,

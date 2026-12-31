@@ -79,6 +79,28 @@ $env:APP_MODE = "demo"
 
 Open **http://127.0.0.1:8000**. The demo uses synthetic accounts and persists changes in ignored `.local-data` files. It does **not** access Google Drive or authenticate other local users; do not use it for real customer data on a shared machine. Use `DEMO_SEED=false` and a new `DEMO_DATA_DIR` for an empty workspace. Demo mode is forbidden on Cloud Run.
 
+### Roles and permissions
+
+Open **Settings → Roles and permissions** as the demo owner. For each Trackr choose **No access**,
+**Update existing records only**, or **Create and update (full access)**. Updates only opens the
+business tabs and allows changes to existing sales records, service visits and plans, or manufacturing
+jobs. It does not allow new records, directory edits (including accounts and products), report uploads
+or manual stock changes. Assign one or more roles to a Google email. The highest assigned level wins
+separately for each Trackr. Use **Switch user** to simulate that email or **Return to owner** to switch
+back. This changes the demo identity for the browser on that port, not the signed-in Google account.
+Use the local Firestore and ProductTrackr setup below to try all three Trackrs.
+
+Only the protected owner can grant or remove Admin. Owner and Admin manage ordinary users and roles
+and can list, create and download backups. Only the owner can preview or restore backups. Recovery
+authorization is still required for restore and schedule changes. Removing access takes effect on
+the next API request. Business-data restores do not replace access assignments.
+
+Production uses the verified IAP email, never the demo switcher. Before rollout, confirm the owner
+can sign in and has recovery authorization. Assignments start empty except for the owner and are
+stored separately in Firestore, not copied from the demo. For external Gmail users, both IAP
+(including OAuth audience and organization policy) and an explicit app assignment must allow the
+account. Adding a user in Settings does not change Google Cloud permissions.
+
 For frontend hot reload, keep the API running and use a second terminal:
 
 ```powershell

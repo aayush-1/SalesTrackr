@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useSearchParams } from 'react-router-dom';
 import { ArrowRight, ClipboardList, Factory, LayoutDashboard, Menu, PanelLeftClose, Plus, RefreshCw, Settings as SettingsIcon, Wrench } from 'lucide-react';
 import { Alert, Loading, PageHeader } from '../components';
-import { ManufacturingContext, manufacturingApi, useManufacturingResource } from '../manufacturing-api';
+import { ManufacturingContext, manufacturingApi, useManufacturing, useManufacturingResource } from '../manufacturing-api';
 import type { Directory, ManufacturingMeta, ManufacturingPage, ManufacturingRecordCounts, ManufacturingRecordView } from '../manufacturing-types';
-import { WorkspaceSwitcher } from '../workspace-switcher';
+import { DemoIdentity, WorkspaceSwitcher } from '../workspace-switcher';
 import { directories } from './producttrackr';
 import { ConnectedManufacturingRecords } from './manufacturing-records';
 import { SupplierWorkSheet } from './supplier-work';
@@ -26,9 +26,14 @@ export function ManufacturingShell() {
       .catch(reason => { if (!controller.signal.aborted) setError(reason.message); });
     return () => controller.abort();
   }, [connection]);
+  if (error) return <main><Alert>{error}</Alert>
+    <button className="button" onClick={() => { setError(''); setConnection(v => v + 1); }}>Retry connection</button>
+    <Link className="button" to="/">Return to workspace</Link>
+  </main>;
+  if (!meta) return <Loading />;
   return <div className={`app manufacturing-workspace ${open ? 'navigation-open' : ''}`}>
     <aside className={`sidebar ${open ? 'open' : ''}`}>
-      <WorkspaceSwitcher current="manufacturing" onSwitch={() => setOpen(false)} />
+      <WorkspaceSwitcher current="manufacturing" permissions={meta.permissions} onSwitch={() => setOpen(false)} />
       <button className="mobile-close icon-button" onClick={() => setOpen(false)} aria-label="Close navigation"><PanelLeftClose /></button>
       <div className="workspace-label">YOUR MANUFACTURING SPACE</div>
       <nav aria-label="Manufacturing navigation">
@@ -44,18 +49,17 @@ export function ManufacturingShell() {
       </nav>
       <div className="unit-sidebar-note"><Factory size={18} /><strong>From process to progress</strong><p>Independent jobs. Clear responsibility. One operation at a time.</p></div>
       <div className="sidebar-bottom"><div className="avatar">P</div><div><strong>ProductTrackr</strong><small>Independent workspace</small></div>
-        <NavLink to="/settings" className="sidebar-settings" aria-label="Settings" title="Settings" onClick={() => setOpen(false)}><SettingsIcon size={17} /></NavLink>
+        {meta.isAdmin && <NavLink to="/settings" className="sidebar-settings" aria-label="Settings" title="Settings" onClick={() => setOpen(false)}><SettingsIcon size={17} /></NavLink>}
       </div>
     </aside>
     <div className="workspace">
-      <div className="workspace-mobile-header"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setOpen(true)}><Menu /></button><WorkspaceSwitcher current="manufacturing" onSwitch={() => setOpen(false)} /></div>
+      <div className="workspace-mobile-header"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setOpen(true)}><Menu /></button><WorkspaceSwitcher current="manufacturing" permissions={meta.permissions} onSwitch={() => setOpen(false)} /></div>
       <main>
-        {error ? <><Alert>{error}</Alert><button className="button" onClick={() => { setError(''); setConnection(v => v + 1); }}>Retry connection</button></>
-          : !meta ? <Loading /> : <ManufacturingContext.Provider value={{ meta, version, refresh, workspaceChanged, noteWorkspaceChange }}>
-            {meta.mode === 'demo' && <div className="unit-preview-notice"><span>LOCAL PRODUCTTRACKR</span>Saved in a local Firestore emulator. Shared Settings manages backup, recovery and exports.</div>}
+        <ManufacturingContext.Provider value={{ meta, version, refresh, workspaceChanged, noteWorkspaceChange }}>
+            {meta.mode === 'demo' && <div className="unit-preview-notice"><span>LOCAL PRODUCTTRACKR</span>Saved in a local Firestore emulator. <DemoIdentity email={meta.email} /></div>}
             {workspaceChanged && <Alert>ProductTrackr was restored in another session. Old forms cannot be saved. <button className="text-button" onClick={() => window.location.reload()}>Reload ProductTrackr</button></Alert>}
             <RefreshContext.Provider value={{ version, lastSave: null, refresh }}><Outlet /></RefreshContext.Provider>
-          </ManufacturingContext.Provider>}
+        </ManufacturingContext.Provider>
       </main>
       <footer>ProductTrackr<span className="sync-status"><span>Independent manufacturing workspace</span><button className="icon-button" aria-label="Refresh manufacturing data" title="Refresh manufacturing data" onClick={refresh}><RefreshCw size={14} /></button></span></footer>
     </div>
@@ -71,6 +75,7 @@ function DirectoryCard({ kind }: { kind: Directory }) {
   </Link>;
 }
 export function ManufacturingOverview() {
+  const fullAccess = useManufacturing().meta.permissions.includes('product.access');
   const summary = useManufacturingResource<ManufacturingRecordCounts>('/records/summary');
   const cards: [ManufacturingRecordView, string, string][] = [
     ['active', 'Work in process', 'All active manufacturing jobs'], ['ready', 'Awaiting assignment', 'Ready for the next supplier'],
@@ -78,7 +83,7 @@ export function ManufacturingOverview() {
   ];
   return <>
     <PageHeader eyebrow="PRODUCTTRACKR / OVERVIEW" title="Every job. One clear next step." description="See what's in process, which operation is current, and who is responsible."
-      action={<Link className="button primary" to="/manufacturing/records/new"><Plus size={16} />New manufacturing record</Link>} />
+      action={fullAccess && <Link className="button primary" to="/manufacturing/records/new"><Plus size={16} />New manufacturing record</Link>} />
     {summary.error && <Alert>{summary.error}</Alert>}
     <div className="stats bt-work-stats">{cards.map(([view, title, description]) => <Link className="stat-card" key={view} to={`/manufacturing/records?view=${view}`}>
       <div className="stat-top">{title}<ArrowRight size={17} /></div><strong>{summary.loading ? '...' : summary.data?.counts[view] ?? '—'}</strong><div className="stat-bottom">{description}</div>

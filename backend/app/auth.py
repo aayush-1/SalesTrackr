@@ -2,6 +2,7 @@ import jwt
 from fastapi import Request
 from jwt import PyJWKClient
 
+from .access import OWNER
 from .config import Settings
 from .domain import Problem
 
@@ -13,7 +14,7 @@ def authenticate(request: Request, settings: Settings):
         host = request.headers.get("host", "").split(":")[0]
         if host not in ("127.0.0.1", "localhost", "testserver"):
             raise Problem("The demo is available on localhost only.", 403, "local_only")
-        return "local-demo"
+        return request.cookies.get(f"trackr-demo-{request.url.port}", OWNER).casefold()
     assertion = request.headers.get("x-goog-iap-jwt-assertion", "")
     if not assertion:
         raise Problem("Sign in through the protected application URL.", 401, "unauthorized")
@@ -28,7 +29,7 @@ def authenticate(request: Request, settings: Settings):
             options={"require": ["exp", "iat", "sub", "email"]},
             leeway=30,
         )
-        return claims["email"]
+        return claims["email"].casefold()
     except jwt.PyJWTError:
         raise Problem("Your sign-in could not be verified. Sign in again.", 401, "unauthorized") from None
 

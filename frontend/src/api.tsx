@@ -22,12 +22,22 @@ export function useFormWorkspace() {
 export class ApiError extends Error {
   constructor(message: string, public status: number, public code: string) { super(message); }
 }
+
+export async function fetchApi(path: string, options?: RequestInit) {
+  const response = await fetch(`/api${path}`, options);
+  if (response.status === 403) {
+    const body = await response.clone().json().catch(() => null);
+    if (body?.error?.code === 'access_denied' && !options?.signal?.aborted) window.location.replace('/');
+  }
+  return response;
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers({ 'Content-Type': 'application/json', 'X-SalesTrackr-Request': '1' });
   new Headers(options.headers).forEach((value, name) => headers.set(name, value));
   const mutation = !['GET', 'HEAD', 'OPTIONS'].includes((options.method || 'GET').toUpperCase());
-  const backupManagement = /^\/(?:backups(?:\/|$)|settings\/backup-recovery(?:\?|$))/.test(path);
-  if (mutation && !backupManagement) {
+  const workspaceManagement = /^\/(?:backups(?:\/|$)|settings\/(?:backup-recovery|access)(?:\?|$))/.test(path);
+  if (mutation && !workspaceManagement) {
     if (!observedWorkspace || (observedWorkspace.storageBackend === 'firestore' &&
         (!observedWorkspace.generation || headers.get('X-SalesTrackr-Generation') !== observedWorkspace.generation))) {
       throw new ApiError('Workspace generation is unknown or has changed. Refresh this page and reopen the form before saving.', 409, 'generation_changed');
@@ -35,9 +45,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   }
   let response: Response;
   try {
-    response = await fetch(`/api${path}`, {
-      ...options, headers,
-    });
+    response = await fetchApi(path, { ...options, headers });
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') throw error;
     throw new ApiError('Connection lost. If saving, retry without changing the form to confirm the same save.', 503, 'network');
@@ -68,7 +76,7 @@ export function usePdfDownload(path: string, filename: string) {
   const download = async () => {
     setBusy(true); setError('');
     try {
-      const response = await fetch(`/api${path}`, { headers: { 'X-SalesTrackr-Request': '1' } });
+      const response = await fetchApi(path, { headers: { 'X-SalesTrackr-Request': '1' } });
       if (!response.ok) {
         const result = await response.json();
         throw new Error(result.error?.message || 'The PDF could not be created.');

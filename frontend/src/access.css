@@ -1,0 +1,90 @@
+.demo-banner, .unit-preview-notice {
+  flex-wrap: wrap;
+}
+.demo-identity {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.access-panel {
+  overflow-wrap: anywhere;
+}
+.access-panel .section-heading,
+.access-panel .form-footer {
+  flex-wrap: wrap;
+}
+.access-panel .section-heading > div {
+  flex: 1 1 290px;
+}
+.access-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) 150px;
+  gap: 16px;
+  align-items: center;
+  padding: 16px 25px;
+  font-size: 13px;
+}
+.access-row + .access-row {
+  border-top: 1px solid #edf0ea;
+}
+.access-owner {
+  background: #f8faf5;
+}
+.access-row small {
+  display: block;
+  margin-top: 3px;
+  color: #53695d;
+  font-size: 12px;
+}
+.access-tags,
+.access-actions,
+.access-lock {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.access-tags span {
+  border-radius: 6px;
+  padding: 4px 8px;
+  background: #eaf3ed;
+  color: #24533d;
+  font-size: 11px;
+  font-weight: 600;
+}
+.access-actions,
+.access-lock {
+  justify-self: end;
+}
+.access-lock {
+  color: #53695d;
+  font-size: 12px;
+}
+.access-actions .button {
+  padding: 7px 12px;
+  min-height: 34px;
+}
+.access-choices {
+  min-width: 0;
+}
+.access-choices label {
+  min-width: 0;
+  cursor: pointer;
+}
+.access-choices input {
+  flex-shrink: 0;
+  accent-color: #214e3d;
+}
+.access-panel form .access-tags {
+  margin-top: 8px;
+}
+@media (max-width: 900px) {
+  .access-row {
+    grid-template-columns: 1fr;
+    padding: 16px;
+    gap: 10px;
+  }
+  .access-actions,
+  .access-lock {
+    justify-self: start;
+  }
+}

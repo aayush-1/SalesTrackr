@@ -11,6 +11,7 @@ import { AccountImport } from './account-import';
 import { accountAddress, AccountTable } from './account-table';
 import { countryKey, countryName, type CountryCatalog } from './account-country-names';
 import { LinkedNotes } from './linked-notes';
+import { canOpen } from '../workspace-switcher';
 
 const indiaStates = [
   'Andaman and Nicobar Islands', 'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chandigarh',
@@ -86,6 +87,7 @@ function CityInput({ id, 'aria-describedby': describedBy, value, onChange, citie
 }
 
 export function Accounts({ international = false }: { international?: boolean }) {
+  const fullAccess = useOutletContext<Me>().permissions.includes('sales.access');
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadLocked, setUploadLocked] = useState(false);
   const [search, setSearch] = useState('');
@@ -97,8 +99,8 @@ export function Accounts({ international = false }: { international?: boolean })
   return <><PageHeader eyebrow="CUSTOMER RELATIONSHIPS" title={international ? 'International accounts.' : 'Your accounts.'}
     description={international ? 'Explore companies outside India by country.' : 'India only. Search by company or filter by state.'}
     action={<div className="actions">{!international && <button className="button" disabled={!data?.complete || loading || !!error || pdf.busy} onClick={pdf.download}><Download size={16} />{pdf.busy ? 'Creating PDF...' : 'Create PDF'}</button>}
-      <button className="button" disabled={uploadOpen || pdf.busy} onClick={() => setUploadOpen(true)}><Upload size={16} />Bulk upload</button>
-      <Link className="button primary" aria-disabled={uploadLocked} onClick={event => { if (uploadLocked) event.preventDefault(); }} to={international ? '/international/new' : '/accounts/new'}><Plus size={17} />New account</Link></div>} />
+      {fullAccess && <button className="button" disabled={uploadOpen || pdf.busy} onClick={() => setUploadOpen(true)}><Upload size={16} />Bulk upload</button>}
+      {fullAccess && <Link className="button primary" aria-disabled={uploadLocked} onClick={event => { if (uploadLocked) event.preventDefault(); }} to={international ? '/international/new' : '/accounts/new'}><Plus size={17} />New account</Link>}</div>} />
     {uploadOpen && <Modal title="Bulk upload accounts" wide closeDisabled={uploadLocked} onClose={() => setUploadOpen(false)}><AccountImport onLockChange={setUploadLocked} /></Modal>}
     {international ? <AccountCountries paused={uploadOpen} /> : <>
     <section className="panel account-filters"><fieldset className="report-filters" disabled={pdf.busy}><div className="filters">
@@ -262,6 +264,7 @@ export function AccountDetail() {
   const [edit, setEdit] = useState(false);
   const [delivery, setDelivery] = useState(false);
   const me = useOutletContext<Me>();
+  const fullAccess = me.permissions.includes('sales.access');
   const [contact, setContact] = useState<Revision<Contact> | 'new' | null>(null);
   const catalog = useResource<CountryCatalog>('/accounts/countries');
   const international = account.data && countryKey(account.data.revision.data.country, catalog.data) !== 'india';
@@ -269,11 +272,11 @@ export function AccountDetail() {
     {account.error && <Alert>{account.error}</Alert>}{account.loading && <Loading />}
     {account.data && <>
       <PageHeader eyebrow="ACCOUNT" title={account.data.revision.data.name} description={accountAddress(account.data.revision.data) || 'Location not added'}
-        action={<div className="actions"><button className="button" onClick={() => setEdit(true)}><Pencil size={15} />Edit account</button>{me.manufacturingEnabled && <button className="button" onClick={() => setDelivery(true)}><Plus size={15} />Add past delivery</button>}<Link className="button primary" to={`/records/new?accountId=${id}`}><Plus size={16} />New sales record</Link></div>} />
+        action={fullAccess && <div className="actions"><button className="button" onClick={() => setEdit(true)}><Pencil size={15} />Edit account</button>{me.manufacturingEnabled && <button className="button" onClick={() => setDelivery(true)}><Plus size={15} />Add past delivery</button>}<Link className="button primary" to={`/records/new?accountId=${id}`}><Plus size={16} />New sales record</Link></div>} />
       {location.state?.notice && <Alert tone="warning">{location.state.notice}</Alert>}
       <div className="account-detail-grid"><section className="panel details-panel"><h2>Company details</h2><dl><dt>City</dt><dd>{account.data.revision.data.city || 'Not added'}</dd><dt>State</dt><dd>{account.data.revision.data.state || 'Not added'}</dd><dt>Country</dt><dd>{account.data.revision.data.country || 'Not added'}</dd><dt>GST / tax reference</dt><dd>{account.data.revision.data.taxReference || 'Not added'}</dd></dl></section>
-        <section className="panel details-panel"><div className="section-heading compact"><h2>Contact people</h2><button className="text-button" onClick={() => setContact('new')}><Plus size={15} />Add contact</button></div>
-          {contacts.error && <Alert>{contacts.error}</Alert>}{contacts.data?.items.map(row => <div className="contact-row" key={row.entityId}><UserRound size={20} /><div><strong>{row.data.name}</strong><small>{row.data.designation}</small><span><Mail size={12} /> {row.data.email || row.data.phone || 'No contact details'}</span>{row.data.email && row.data.phone && <span>{row.data.phone}</span>}</div><button className="icon-button" aria-label={`Edit ${row.data.name}`} onClick={() => setContact(row)}><Pencil size={16} /></button></div>)}
+        <section className="panel details-panel"><div className="section-heading compact"><h2>Contact people</h2>{fullAccess && <button className="text-button" onClick={() => setContact('new')}><Plus size={15} />Add contact</button>}</div>
+          {contacts.error && <Alert>{contacts.error}</Alert>}{contacts.data?.items.map(row => <div className="contact-row" key={row.entityId}><UserRound size={20} /><div><strong>{row.data.name}</strong><small>{row.data.designation}</small><span><Mail size={12} /> {row.data.email || row.data.phone || 'No contact details'}</span>{row.data.email && row.data.phone && <span>{row.data.phone}</span>}</div>{fullAccess && <button className="icon-button" aria-label={`Edit ${row.data.name}`} onClick={() => setContact(row)}><Pencil size={16} /></button>}</div>)}
           {!contacts.loading && !contacts.error && !contacts.data?.items.length && <p className="muted">No contact people yet.</p>}
         </section></div>
       <section className="panel details-panel account-notes" aria-label="Saved account notes">
@@ -284,9 +287,9 @@ export function AccountDetail() {
       </section>
       {me.manufacturingEnabled && <AccountMachines account={account.data.revision} />}
       <div className="section-title"><h2>Sales records for this account</h2></div><RecordList accountId={id} />
-      {me.storageBackend === 'firestore' && <section className="panel details-panel"><div className="section-heading">
+      {me.storageBackend === 'firestore' && canOpen(me.permissions, 'service') && <section className="panel details-panel"><div className="section-heading">
         <div><h2>Service history</h2><p>Visits and reports for this customer are in ServiceTrackr.</p></div>
-        <div className="actions"><Link className="button" to={`/service/records?accountId=${id}`}>View service history</Link><Link className="button primary" to={`/service/records/new?accountId=${id}`}>New service record</Link></div>
+        <div className="actions"><Link className="button" to={`/service/records?accountId=${id}`}>View service history</Link>{me.permissions.includes('service.access') && <Link className="button primary" to={`/service/records/new?accountId=${id}`}>New service record</Link>}</div>
       </div></section>}
       {delivery && <ManualDeliveryForm accountId={id} close={() => setDelivery(false)} />}
       {edit && <Modal title="Edit account" onClose={() => setEdit(false)}><AccountForm key={account.data.revision.id} existing={account.data.revision} onDone={() => setEdit(false)} /></Modal>}

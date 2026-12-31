@@ -10,7 +10,7 @@ const settings = (patch: Partial<BackupSettings> = {}): BackupSettings => ({
   mode: 'demo', storageBackend: 'firestore', location: 'Local simulated backup folder', folderUrl: null,
   schedule: { enabled: false, active: false, weekday: 'Sunday', time: '02:00', timezone: 'Asia/Kolkata' },
   retention: 10, backups: [original], lastBackupAt: original.createdAt, lastError: null,
-  canBackup: true, canRestore: true, generation: 'generation-one', ...patch,
+  canBackup: true, canRestore: true, canSchedule: true, generation: 'generation-one', ...patch,
 });
 const preview = (backup = original, patch = {}) => ({
   token: 'preview-token', backup, generation: 'generation-one', warnings: ['This archive contains historical revisions.'],
@@ -24,7 +24,7 @@ async function mockWorkspace(page: Page, patch: Partial<BackupSettings> = {}): P
     const path = new URL(request.url()).pathname.replace('/api', '');
     mock.requests.push(request);
     if (await mock.handle?.(route, path)) return;
-    if (path === '/me') return route.fulfill({ json: { email: 'local@example.test', mode: mock.state.mode, today: '2026-10-25', storageBackend: mock.state.storageBackend, generation: mock.state.generation } });
+    if (path === '/me') return route.fulfill({ json: { email: 'local@example.test', isAdmin: true, permissions: ['sales.access'], mode: mock.state.mode, today: '2026-10-25', storageBackend: mock.state.storageBackend, generation: mock.state.generation } });
     if (path === '/status') return route.fulfill({ json: { complete: true, conflictCount: 0, syncedAt: original.createdAt, storageBackend: mock.state.storageBackend, generation: mock.state.generation } });
     if (path === '/settings/backup-recovery') {
       if (request.method() === 'POST') mock.state.schedule.enabled = request.postDataJSON().weeklyEnabled;
@@ -254,7 +254,7 @@ test('initial identity gates forms, prepares and exact save retries bind the ori
   mock.handle = async (route, path) => {
     if (path === '/me') {
       await new Promise<void>(resolve => { ready = resolve; });
-      await route.fulfill({ json: { mode: 'demo', today: '2026-10-25', storageBackend: 'firestore', generation: 'generation-one' } }); return true;
+      await route.fulfill({ json: { mode: 'demo', isAdmin: true, permissions: ['sales.access'], today: '2026-10-25', storageBackend: 'firestore', generation: 'generation-one' } }); return true;
     }
     if (path === '/writes/prepare') { await route.fulfill({ json: { writeId: 'a'.repeat(32), entityId: 'account-id' } }); return true; }
     if (path === '/accounts' && route.request().method() === 'POST') {
@@ -381,8 +381,8 @@ test('conflict prepares and resolutions retain original generation and exact ret
   expect([...writes, ...prepares].every(request => request.headers()['x-salestrackr-generation'] === 'generation-one')).toBe(true);
 });
 
-test('ordinary production users can back up but cannot restore or change the schedule', async ({ page }) => {
-  await mockWorkspace(page, { mode: 'production', canRestore: false });
+test('production Admins without recovery rights can back up but cannot restore or change the schedule', async ({ page }) => {
+  await mockWorkspace(page, { mode: 'production', canRestore: false, canSchedule: false });
   await page.goto('/settings?tab=backup');
   await expect(page.getByText('Restore and schedule changes require a recovery administrator.', { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Back up now to Drive' })).toBeEnabled();

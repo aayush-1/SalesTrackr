@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, Query, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from google.api_core.exceptions import Aborted, GoogleAPICallError
@@ -13,6 +13,7 @@ from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
+from .access import AccessStore, access_router, allowed, can_prepare, customer_lookup, denied
 from .account_import import MAX_REQUEST as MAX_IMPORT_REQUEST
 from .account_import import ImportUpload, preview_upload
 from .auth import authenticate, protect_mutation
@@ -103,7 +104,21 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                 seed(repo)
         yield
 
-    app = FastAPI(title="SalesTrackr API", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None)
+    store = AccessStore(settings, repo)
+
+    def authorize(request: Request):
+        if not request.scope["path"].startswith("/api/"):
+            return
+        request.state.policy = store.read()
+        request.state.grants = request.state.policy.grants(request.state.actor)
+        if not allowed(request, request.state.grants):
+            denied()
+
+    app = FastAPI(
+        title="SalesTrackr API", version="0.1.0", lifespan=lifespan, docs_url=None, redoc_url=None,
+        dependencies=[Depends(authorize)],
+    )
+    app.include_router(access_router(store))
     app.state.repo = repo
     app.state.recovery = recovery
     app.include_router(manufacturing_router(
@@ -306,11 +321,14 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
 
     @app.get("/api/me")
     def me(request: Request):
+        identity = {"email": request.state.actor, "mode": settings.mode, **request.state.grants}
+        if not identity["permissions"]:
+            return identity
         with repo.lock:
             if indexed:
                 repo.sync()
             return {
-                "email": request.state.actor, "mode": settings.mode, "today": today().isoformat(),
+                **identity, "today": today().isoformat(),
                 "storageBackend": "firestore" if indexed else "drive",
                 "generation": repo.generation if indexed else None,
                 "manufacturingEnabled": settings.manufacturing_enabled,
@@ -338,13 +356,18 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     class BackupPreference(BaseModel):
         weeklyEnabled: bool
 
+    def backup_permissions(request, status):
+        owner = request.state.grants["isOwner"]
+        return {
+            **status, "manufacturingEnabled": settings.manufacturing_enabled,
+            "canRestore": owner and status["canRestore"],
+            "canSchedule": status["canRestore"] and (settings.mode != "demo" or owner),
+        }
+
     @app.get("/api/settings/backup-recovery")
     def recovery_settings(request: Request):
         if recovery:
-            return {
-                **recovery.status(request.state.actor),
-                "manufacturingEnabled": settings.manufacturing_enabled,
-            }
+            return backup_permissions(request, recovery.status(request.state.actor))
         return {
             "mode": settings.mode, "storageBackend": "drive",
             "location": "Current Drive-compatible storage; Firestore migration not activated",
@@ -354,16 +377,17 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                 "weekday": "Sunday", "time": "02:00", "timezone": "Asia/Kolkata",
             },
             "retention": BACKUP_RETENTION, "backups": [], "lastBackupAt": None, "lastError": None,
-            "canBackup": False, "canRestore": False, "generation": None,
+            "canBackup": False, "canRestore": False, "canSchedule": False, "generation": None,
             "manufacturingEnabled": settings.manufacturing_enabled,
         }
 
     @app.post("/api/settings/backup-recovery")
     def recovery_preference(body: BackupPreference, request: Request):
-        return {
-            **require_recovery().preference(body.weeklyEnabled, request.state.actor),
-            "manufacturingEnabled": settings.manufacturing_enabled,
-        }
+        if settings.mode == "demo" and not request.state.grants["isOwner"]:
+            denied()
+        return backup_permissions(
+            request, require_recovery().preference(body.weeklyEnabled, request.state.actor),
+        )
 
     @app.get("/api/settings/record-cleanup")
     def cleanup_records(request: Request):
@@ -440,6 +464,8 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
 
     @app.post("/api/writes/prepare")
     def prepare(body: Prepare, request: Request):
+        if not can_prepare(body, request.state.grants):
+            denied()
         with save_timing(body.entityType, "prepare"), timed_lock(repo.lock):
             with timed_phase("syncBeforeMs"):
                 repo.sync()
@@ -465,6 +491,7 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
 
     @app.get("/api/accounts")
     def accounts(
+        request: Request,
         search: str = "", city: str = "", state: str = "",
         country: str = Query("", max_length=200),
         market: Literal["", "domestic", "international", "unassigned"] = "",
@@ -472,7 +499,9 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     ):
         with repo.lock:
             repo.sync()
-            return {**account_page(search, city, state, country, offset, limit, market), **metadata()}
+            page = account_page(search, city, state, country, offset, limit, market)
+            return {**page, "items": [customer_lookup(row, request.state.grants) for row in page["items"]],
+                    **metadata()}
 
     @app.get("/api/accounts/countries")
     def account_countries():
