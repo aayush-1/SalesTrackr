@@ -46,22 +46,22 @@ def _report(title, details, labels, widths, values, *, highlights=(), wide=False
     ]
     for index in highlights:
         style.append(("BACKGROUND", (0, index + 1), (-1, index + 1), colors.HexColor("#eef8f0")))
+    rows = [[paragraph(label, header) for label in labels]]
     group_style = ParagraphStyle("Supplier", parent=normal, fontName="PartsBold")
     for section, entries in (sections if sections is not None else [(None, values)]):
-        rows = [[paragraph(label, header) for label in labels]]
-        commands = style.copy()
         if section:
+            index = len(rows)
             rows.append([paragraph(section, group_style)] + [""] * (len(labels) - 1))
-            commands.extend([("SPAN", (0, 1), (-1, 1)),
-                             ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#eef8f0"))])
-        repeat = len(rows)
+            style.extend([("SPAN", (0, index), (-1, index)),
+                          ("BACKGROUND", (0, index), (-1, index), colors.HexColor("#eef8f0"))])
+            if entries:
+                style.append(("NOSPLIT", (0, index), (-1, index + 1)))
         rows.extend([paragraph(value) for value in row] for row in entries)
+    if sections is None or sections:
         table = LongTable(rows, colWidths=[document.width * share for share in widths],
-                          repeatRows=repeat, splitInRow=1, hAlign="LEFT")
-        table.setStyle(TableStyle(commands))
+                          repeatRows=1, splitInRow=1, hAlign="LEFT")
+        table.setStyle(TableStyle(style))
         story.append(table)
-        if section:
-            story.append(Spacer(1, 7))
     if not values and not sections:
         story.extend([Spacer(1, 10), paragraph(empty)])
 

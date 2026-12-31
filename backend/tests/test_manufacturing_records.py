@@ -387,6 +387,8 @@ def test_supplier_work_pdf_contacts_scope_limits_and_snapshot(process):
     text = report()
     assert "Suppliers: 2" in text and "Jobs in progress: 2" in text
     assert text.index(company["name"]) < text.index(first["number"]) < text.index(individual["name"])
+    for label in ("Job", "Product", "Part number", "Qty", "Current operation", "Contact details"):
+        assert text.splitlines().count(label) == 1
     assert "No contact assigned" in text
     text = report(supplierId=company["id"])
     assert all(person[field] in text for field in ("name", "designation", "email", "phone"))
@@ -406,6 +408,37 @@ def test_supplier_work_pdf_contacts_scope_limits_and_snapshot(process):
     assert first["number"] not in report()
     repo.workspace.update({"maintenance": {"operation": "restore"}})
     assert client.get(endpoint).status_code == 503
+
+
+def test_supplier_work_pdf_shares_columns_across_groups_and_page_breaks():
+    from backend.app.parts_pdf import supplier_work_pdf
+
+    suppliers = [
+        {"id": identifier, "name": f"Workshop {identifier}", "jobCount": 40, "productCount": 1}
+        for identifier in ("A", "B")
+    ]
+    jobs = {
+        supplier["id"]: [
+            {
+                "number": f"MFG-{supplier['id']}-{index:03}",
+                "productName": f"Gear {supplier['id']}", "productPartNumber": f"{supplier['id']}-042",
+                "quantity": 12, "currentOperationName": "Machining", "assignment": {},
+            }
+            for index in range(40)
+        ]
+        for supplier in suppliers
+    }
+    pages = PdfReader(BytesIO(supplier_work_pdf(suppliers, jobs, ""))).pages
+    assert len(pages) > 1
+    texts = [page.extract_text() for page in pages]
+    for text in texts:
+        for label in ("Job", "Product", "Part number", "Qty", "Current operation", "Contact details"):
+            assert text.splitlines().count(label) == 1
+    text = "\n".join(texts)
+    for supplier in suppliers:
+        assert text.count(supplier["name"]) == 1
+        for row in jobs[supplier["id"]]:
+            assert text.count(row["number"]) == 1
 
 
 def test_creation_rejects_empty_and_changed_preview_but_not_unrelated_changes(process):
