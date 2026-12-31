@@ -308,6 +308,8 @@ if it would make stock negative. Costing and supplier notifications are not incl
 paginated sheet at `/manufacturing/supplier-work`. It shows one entry per supplier, with counts of
 in-progress jobs and products. Open a supplier to see its current manufacturing jobs, including
 contact, product, part number, current operation and a link to each job.
+**Create PDF** groups all in-progress jobs by matching supplier across all pages, with product
+and job counts, quantities, operations and saved contact details. Open one supplier to export just its jobs.
 Awaiting-assignment, completed and cancelled jobs are excluded. A preview appears below Current
 work on the overview.
 

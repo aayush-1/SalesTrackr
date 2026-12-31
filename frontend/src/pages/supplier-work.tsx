@@ -1,7 +1,8 @@
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, RefreshCw, Search } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Download, RefreshCw, Search } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Empty, Loading, PageHeader } from '../components';
+import { usePdfDownload } from '../api';
 import { useManufacturing, useManufacturingResource } from '../manufacturing-api';
 import type { ManufacturingMeta, ManufacturingRecordPage } from '../manufacturing-types';
 
@@ -11,16 +12,30 @@ type SupplierWork = ManufacturingMeta & {
 };
 type SupplierJobs = ManufacturingRecordPage & { supplierName: string | null };
 
+function SupplierWorkActions({ filter, disabled }: { filter: string; disabled: boolean }) {
+  const { refresh } = useManufacturing();
+  const pdf = usePdfDownload(`/manufacturing/records/supplier-work/pdf?${filter}`, 'supplier-work.pdf');
+  return <div>
+    <div className="actions">
+      <button className="button" disabled={disabled || pdf.busy} onClick={pdf.download}>
+        <Download size={16} />{pdf.busy ? 'Creating PDF...' : 'Create PDF'}
+      </button>
+      <button className="icon-button" aria-label="Refresh supplier work" disabled={pdf.busy} onClick={refresh}><RefreshCw size={17} /></button>
+    </div>
+    {pdf.error && <Alert>{pdf.error}</Alert>}
+  </div>;
+}
+
 export function SupplierWorkSheet({ overview = false }: { overview?: boolean }) {
   const [search, setSearch] = useState('');
   const [offset, setOffset] = useState(0);
-  const { refresh } = useManufacturing();
   const limit = overview ? 5 : 50;
-  const resource = useManufacturingResource<SupplierWork>(`/records/supplier-work?search=${encodeURIComponent(search)}&offset=${offset}&limit=${limit}`);
+  const filter = `search=${encodeURIComponent(search)}`;
+  const resource = useManufacturingResource<SupplierWork>(`/records/supplier-work?${filter}&offset=${offset}&limit=${limit}`);
   return <section className="panel bt-directory" aria-label="Supplier work in progress">
     <div className="bt-panel-heading"><div><h2>Supplier work in progress</h2><p className="muted">One entry per supplier. Open a supplier to see its current manufacturing work.</p></div>
       {overview ? <Link className="text-button" to="/manufacturing/supplier-work">View all<ArrowRight size={14} /></Link>
-        : <button className="icon-button" aria-label="Refresh supplier work" onClick={refresh}><RefreshCw size={17} /></button>}
+        : <SupplierWorkActions filter={filter} disabled={!resource.data || resource.loading || !!resource.error} />}
     </div>
     {!overview && <div className="bt-toolbar"><label className="search"><Search size={17} /><input aria-label="Search supplier work" placeholder="Supplier, product, part number, operation or job..." maxLength={200} value={search}
       onChange={event => { setSearch(event.target.value); setOffset(0); }} /></label></div>}
@@ -40,15 +55,15 @@ export function SupplierWorkSheet({ overview = false }: { overview?: boolean }) 
 
 function SupplierManufacturingWork({ supplierId }: { supplierId: string }) {
   const [offset, setOffset] = useState(0);
-  const { refresh } = useManufacturing();
   const limit = 50;
-  const resource = useManufacturingResource<SupplierJobs>(`/records/supplier-work?supplierId=${encodeURIComponent(supplierId)}&offset=${offset}&limit=${limit}`);
+  const filter = `supplierId=${encodeURIComponent(supplierId)}`;
+  const resource = useManufacturingResource<SupplierJobs>(`/records/supplier-work?${filter}&offset=${offset}&limit=${limit}`);
   return <>
     <Link className="text-button" to="/manufacturing/supplier-work"><ArrowLeft size={15} />All suppliers in progress</Link>
     <section className="panel bt-directory" aria-label="Supplier manufacturing work">
       <div className="bt-panel-heading"><div><h2>{resource.data?.supplierName || 'Current manufacturing work'}</h2>
         <p className="muted">Current in-progress operations assigned to this supplier.</p></div>
-        <button className="icon-button" aria-label="Refresh supplier work" onClick={refresh}><RefreshCw size={17} /></button>
+        <SupplierWorkActions filter={filter} disabled={!resource.data || resource.loading || !!resource.error} />
       </div>
       {resource.error && <Alert>{resource.error}</Alert>}
       {resource.loading ? <Loading /> : resource.data && (resource.data.items.length ? <div className="table-scroll"><table><thead><tr>

@@ -4,7 +4,7 @@ from datetime import date
 from typing import Literal
 from uuid import uuid4
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from google.cloud.firestore_v1.base_query import FieldFilter
 from pydantic import Field
 
@@ -547,19 +547,24 @@ class ManufacturingRecords:
             **self.repo.meta(),
         }
 
-    def supplier_work(self, search="", offset=0, limit=50, supplier_id=None):
+    def supplier_work(self, search="", offset=0, limit=50, supplier_id=None, *, export=False):
         term = search.strip().casefold()
         for _ in range(3):
             before = self.repo.workspace.get().to_dict()
+            if export and before.get("maintenance"):
+                raise Problem("Storage maintenance is in progress. Please retry shortly.", 503, "maintenance")
             query = self.repo.collection("manufacturingRecords").where(
                 filter=FieldFilter("status", "==", "in_progress"),
-            ).select(SUMMARY_FIELDS)
-            rows = [
-                row for snapshot in query.stream()
-                for row in [snapshot.to_dict()]
-                if row.get("currentSupplierId")
-                and (not supplier_id or row["currentSupplierId"] == supplier_id)
-            ]
+            ).select(SUMMARY_FIELDS + (["operations", "currentIndex"] if export else []))
+            rows = []
+            for snapshot in query.stream():
+                row = snapshot.to_dict()
+                current = row.get("currentSupplierId")
+                if not current or (supplier_id and current != supplier_id):
+                    continue
+                if export:
+                    row["assignment"] = row.pop("operations")[row.pop("currentIndex")]["assignment"]
+                rows.append(row)
             rows.sort(key=lambda row: (
                 row["currentSupplierName"].casefold(), row["currentSupplierId"],
                 row["productName"].casefold(), row["number"], row["id"],
@@ -584,6 +589,8 @@ class ManufacturingRecords:
                 for group in groups.values() if group["matches"]
             ]
             if before == self.repo.workspace.get().to_dict():
+                if export:
+                    return self.export_supplier_work(before, suppliers, rows, search.strip())
                 if supplier_id:
                     return {
                         "items": rows[offset:offset + limit], "total": len(rows),
@@ -597,6 +604,22 @@ class ManufacturingRecords:
                     **self.repo.meta(),
                 }
         raise Problem("Supplier work changed while loading. Refresh it.", 409, "read_changed")
+
+    def export_supplier_work(self, before, suppliers, rows, search):
+        from .parts_pdf import MAX_REPORT_ROWS, supplier_work_pdf
+
+        if sum(group["jobCount"] for group in suppliers) > MAX_REPORT_ROWS:
+            raise Problem("Too many jobs for one PDF. Narrow the search.", 413, "report_size")
+        jobs = {group["id"]: [] for group in suppliers}
+        for row in rows:
+            if row["currentSupplierId"] in jobs:
+                jobs[row["currentSupplierId"]].append(row)
+        content = supplier_work_pdf(suppliers, jobs, search)
+        if before != self.repo.workspace.get().to_dict() or any(
+            before[key] != self.repo.control[key] for key in ("activeDataset", "generation")
+        ):
+            raise Problem("Supplier work changed. Download again.", 409, "report_changed")
+        return content
 
 
 def manufacturing_records_router(repository):
@@ -616,6 +639,13 @@ def manufacturing_records_router(repository):
         supplierId: Identifier | None = None,
     ):
         return service().supplier_work(search, offset, limit, supplierId)
+
+    @router.get("/supplier-work/pdf")
+    def download_supplier_work(search: str = Query("", max_length=200), supplierId: Identifier | None = None):
+        content = service().supplier_work(search, supplier_id=supplierId, export=True)
+        return Response(content, media_type="application/pdf", headers={
+            "Content-Disposition": 'attachment; filename="supplier-work.pdf"', "Cache-Control": "no-store",
+        })
 
     @router.get("/preview/{product_id}")
     def preview(product_id: Identifier):

@@ -19,7 +19,8 @@ pdfmetrics.registerFont(TTFont("Parts", str(FONT_DIR / "Vera.ttf")))
 pdfmetrics.registerFont(TTFont("PartsBold", str(FONT_DIR / "VeraBd.ttf")))
 
 
-def _report(title, details, labels, widths, values, *, highlights=(), wide=False, empty="No products."):
+def _report(title, details, labels, widths, values, *, highlights=(), wide=False, empty="No products.",
+            sections=None):
     output = io.BytesIO()
     pagesize = landscape(A4) if wide else A4
     document = SimpleDocTemplate(
@@ -36,8 +37,6 @@ def _report(title, details, labels, widths, values, *, highlights=(), wide=False
     story = [paragraph(title, heading), Spacer(1, 5)]
     story.extend(paragraph(detail) for detail in details)
     story.append(Spacer(1, 7))
-    rows = [[paragraph(label, header) for label in labels]]
-    rows.extend([paragraph(value) for value in row] for row in values)
     style = [
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#245c4b")),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -47,11 +46,23 @@ def _report(title, details, labels, widths, values, *, highlights=(), wide=False
     ]
     for index in highlights:
         style.append(("BACKGROUND", (0, index + 1), (-1, index + 1), colors.HexColor("#eef8f0")))
-    table = LongTable(rows, colWidths=[document.width * share for share in widths],
-                      repeatRows=1, splitInRow=1, hAlign="LEFT")
-    table.setStyle(TableStyle(style))
-    story.append(table)
-    if not values:
+    group_style = ParagraphStyle("Supplier", parent=normal, fontName="PartsBold")
+    for section, entries in (sections if sections is not None else [(None, values)]):
+        rows = [[paragraph(label, header) for label in labels]]
+        commands = style.copy()
+        if section:
+            rows.append([paragraph(section, group_style)] + [""] * (len(labels) - 1))
+            commands.extend([("SPAN", (0, 1), (-1, 1)),
+                             ("BACKGROUND", (0, 1), (-1, 1), colors.HexColor("#eef8f0"))])
+        repeat = len(rows)
+        rows.extend([paragraph(value) for value in row] for row in entries)
+        table = LongTable(rows, colWidths=[document.width * share for share in widths],
+                          repeatRows=repeat, splitInRow=1, hAlign="LEFT")
+        table.setStyle(TableStyle(commands))
+        story.append(table)
+        if section:
+            story.append(Spacer(1, 7))
+    if not values and not sections:
         story.extend([Spacer(1, 10), paragraph(empty)])
 
     def footer(canvas, _):
@@ -60,6 +71,35 @@ def _report(title, details, labels, widths, values, *, highlights=(), wide=False
 
     document.build(story, onFirstPage=footer, onLaterPages=footer)
     return output.getvalue()
+
+
+def supplier_work_pdf(suppliers, jobs, search):
+    sections = []
+    for supplier in suppliers:
+        title = (f"{supplier['name']}  |  Jobs: {supplier['jobCount']}  |  "
+                 f"Products: {supplier['productCount']}")
+        entries = []
+        for job in jobs[supplier["id"]]:
+            assignment = job["assignment"]
+            contact = assignment.get("contact") or {}
+            details = [contact.get("name"), contact.get("designation"), contact.get("phone"),
+                       contact.get("email")]
+            supplier_info = " / ".join(filter(None, [assignment.get("phone"), assignment.get("email")]))
+            if supplier_info:
+                details.append(f"Supplier: {supplier_info}")
+            entries.append((
+                job["number"], job["productName"], job.get("productPartNumber") or "-",
+                job.get("quantity") or "-", job["currentOperationName"],
+                "\n".join(filter(None, details)) or "No contact assigned",
+            ))
+        sections.append((title, entries))
+    totals = f"Suppliers: {len(suppliers)} | Jobs in progress: {sum(s['jobCount'] for s in suppliers)}"
+    return _report(
+        "Supplier work in progress", [totals, *([f"Search: {search}"] if search else [])],
+        ("Job", "Product", "Part number", "Qty", "Current operation", "Contact details"),
+        (0.12, 0.20, 0.14, 0.06, 0.19, 0.29), [], sections=sections, wide=True,
+        empty="No supplier work in progress.",
+    )
 
 
 def orders_pdf(filters, records):
