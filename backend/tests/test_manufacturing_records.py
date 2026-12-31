@@ -1,8 +1,11 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from io import BytesIO
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from pypdf import PdfReader
 
 from backend.app.domain import today
 from backend.app.manufacturing_storage import ManufacturingRepository
@@ -353,6 +356,56 @@ def test_supplier_work_groups_before_pagination_and_opens_all_current_supplier_j
     ]
     assert all(page["total"] == 3 for page in pages)
     assert {page["items"][0]["id"] for page in pages} == {row["id"] for row in assigned}
+    response = client.get(f"{endpoint}/pdf", params={"search": "SECOND-01", "limit": 1, "offset": 1})
+    assert response.status_code == 200 and response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"] == 'attachment; filename="supplier-work.pdf"'
+    text = PdfReader(BytesIO(response.content)).pages[0].extract_text()
+    assert "Company A" in text and "Jobs: 3" in text and "Products: 2" in text
+    assert "Alex" in text and "GEAR-042" in text and "Machining" in text
+    assert all(row["number"] in text for row in assigned)
+    assert unrelated["number"] not in text and individual["name"] not in text
+
+
+def test_supplier_work_pdf_contacts_scope_limits_and_snapshot(process):
+    from backend.app.parts_pdf import supplier_work_pdf
+
+    client, settings, product, company, _, _, _, individual = process
+    person = create(client, "contacts", name="Lee & Co", supplierId=company["id"],
+                    designation="Foreman", email="lee@example.com", phone="1234567890")
+    endpoint = "/api/manufacturing/records/supplier-work/pdf"
+
+    def report(**params):
+        response = client.get(endpoint, params=params)
+        assert response.status_code == 200, response.text if response.status_code != 200 else ""
+        return PdfReader(BytesIO(response.content)).pages[0].extract_text()
+
+    first, _ = job(client, product)
+    assert "No supplier work in progress" in report()
+    first = apply(client, first, "assign", supplierId=company["id"], contactId=person["id"])
+    other, _ = job(client, product)
+    apply(client, other, "assign", supplierId=individual["id"])
+    text = report()
+    assert "Suppliers: 2" in text and "Jobs in progress: 2" in text
+    assert text.index(company["name"]) < text.index(first["number"]) < text.index(individual["name"])
+    assert "No contact assigned" in text
+    text = report(supplierId=company["id"])
+    assert all(person[field] in text for field in ("name", "designation", "email", "phone"))
+    assert other["number"] not in text
+    with patch("backend.app.parts_pdf.MAX_REPORT_ROWS", 1):
+        assert client.get(endpoint).status_code == 413
+        assert first["number"] in report(search="Lee")
+    repo = ManufacturingRepository(settings)
+
+    def changed(*args):
+        content = supplier_work_pdf(*args)
+        apply(client, first, "complete")
+        return content
+
+    with patch("backend.app.parts_pdf.supplier_work_pdf", side_effect=changed):
+        assert client.get(endpoint).status_code == 409
+    assert first["number"] not in report()
+    repo.workspace.update({"maintenance": {"operation": "restore"}})
+    assert client.get(endpoint).status_code == 503
 
 
 def test_creation_rejects_empty_and_changed_preview_but_not_unrelated_changes(process):

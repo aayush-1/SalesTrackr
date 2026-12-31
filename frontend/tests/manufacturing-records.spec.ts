@@ -454,10 +454,19 @@ test('supplier work sheet shows one supplier entry and opens its current manufac
   await expect(page.getByRole('heading', { name: 'Supplier work', exact: true })).toBeVisible();
   await page.getByLabel('Search supplier work').fill('SupplierSheet');
   await expect(sheet.locator('tbody tr')).toHaveCount(1);
+  async function downloadWork(filter: string) {
+    const download = page.waitForEvent('download');
+    const request = page.waitForRequest(req => req.url().endsWith(`/records/supplier-work/pdf?${filter}`));
+    await page.getByRole('button', { name: 'Create PDF', exact: true }).click();
+    await request;
+    expect((await download).suggestedFilename()).toBe('supplier-work.pdf');
+  }
+  await downloadWork('search=SupplierSheet');
   await sheet.getByRole('link', { name: 'SupplierSheet Company', exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`supplier=${source.companyId}`));
   const works = page.getByRole('region', { name: 'Supplier manufacturing work', exact: true });
   await expect(works.locator('tbody tr')).toHaveCount(2);
+  await downloadWork(`supplierId=${source.companyId}`);
   await expect(works).toContainText('SupplierSheet Contact');
   await expect(works).toContainText('SupplierSheet Raw material');
   await expect(works).toContainText('SupplierSheet-042');
