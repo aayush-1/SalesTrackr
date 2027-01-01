@@ -23,7 +23,8 @@ export interface AccountMatches extends Meta {
   name: string; total: number; exactCount: number;
   items: { revision: Revision<Account>; match: 'exact' | 'similar'; conflicted: boolean }[];
 }
-export interface Contact { accountId: string; name: string; email: string; phone: string; designation: string }
+export interface Contact { accountId: string; name: string; email: string; phone: string; designation: string; spicPercentage?: number | null }
+export interface SpicTerms { contactId: string; contactName: string; contactPhone?: string; percentage: number; paid: boolean; paidOn: string | null }
 export interface SalesRecord {
   parts?: SalePart[];
   partsPublished?: boolean;
@@ -40,6 +41,9 @@ export interface SalesRecord {
   paymentReceived: boolean;
   paymentReceivedOn: string | null;
   paymentNote: string;
+  spicChecked?: boolean;
+  spic?: SpicTerms | null;
+  spics?: SpicTerms[];
   feedbackReceived?: boolean;
   feedbackReceivedOn?: string | null;
   inventoryTracked?: boolean;
@@ -59,7 +63,9 @@ export interface Detail<T> extends Meta { revision: Revision<T> }
 export interface RecordRelations {
   account: Revision<Account> | null;
   contact: Revision<Contact> | null;
-  errors: { account?: string; contact?: string };
+  spic?: SpicTerms | null;
+  spics?: SpicTerms[];
+  errors: { account?: string; contact?: string; spic?: string };
 }
 export interface RecordWorkspace extends Detail<SalesRecord> { related: RecordRelations }
 export interface Save<T> extends Detail<T> {

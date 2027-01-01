@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { ChevronDown, Download, Mail, Pencil, Plus, Upload, UserRound } from 'lucide-react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { api, usePdfDownload, useResource, useSave } from '../api';
-import { Alert, Back, Completeness, Empty, Field, Loading, Modal, PageHeader, SaveButton, TrackedForm, formValues, markFormSaved } from '../components';
+import { Alert, Back, CheckCard, Completeness, Empty, Field, Loading, Modal, PageHeader, SaveButton, TrackedForm, formValues, markFormSaved } from '../components';
 import type { Account, AccountMatches, Contact, Detail, Me, Page, Revision } from '../types';
 import { RecordList } from './lists';
 import { AccountMachines, ManualDeliveryForm } from './sales-parts';
@@ -239,11 +239,13 @@ export function AccountForm({ existing, onDone, onCreated, international = false
 
 function ContactForm({ accountId, existing, onDone }: { accountId: string; existing?: Revision<Contact>; onDone: () => void }) {
   const { save, busy, error } = useSave<Contact>('contact', existing?.entityId, existing?.id);
+  const [spic, setSpic] = useState(existing?.data.spicPercentage != null);
   return <TrackedForm onSubmit={async e => {
     const form = e.currentTarget;
     const get = formValues(e);
     const result = await save(existing ? `/contacts/${existing.entityId}` : '/contacts', {
       accountId, name: get('name'), email: get('email'), phone: get('phone'), designation: get('designation'),
+      spicPercentage: spic ? Number(get('spicPercentage')) : null,
     }, existing ? 'PATCH' : 'POST');
     if (result) { markFormSaved(form); onDone(); }
   }}><div className="form-grid">
@@ -251,6 +253,9 @@ function ContactForm({ accountId, existing, onDone }: { accountId: string; exist
     <Field label="Designation"><input name="designation" maxLength={200} defaultValue={existing?.data.designation} /></Field>
     <Field label="Email"><input name="email" type="email" maxLength={254} defaultValue={existing?.data.email} /></Field>
     <Field label="Phone"><input name="phone" type="tel" maxLength={80} defaultValue={existing?.data.phone} /></Field>
+    <div className="wide"><CheckCard label="SPIC contact" checked={spic} disabled={busy} onChange={setSpic}><strong>SPIC contact</strong></CheckCard></div>
+    {spic && <Field label="SPIC percentage *"><input name="spicPercentage" type="number" min={0.01} max={100} step={0.01} required defaultValue={existing?.data.spicPercentage ?? ''} disabled={busy} /></Field>}
+    {existing?.data.spicPercentage != null && <p className="help-text wide">Changing or removing SPIC applies to future orders. Confirmed orders keep their copied person and percentage.</p>}
   </div>{error && <Alert>{error}</Alert>}<div className="form-footer"><SaveButton busy={busy}>Save contact</SaveButton></div></TrackedForm>;
 }
 
@@ -259,6 +264,7 @@ export function AccountDetail() {
   const location = useLocation();
   const account = useResource<Detail<Account>>(`/entities/account/${id}`);
   const contacts = useResource<{ items: Revision<Contact>[] }>(`/contacts?accountId=${id}`);
+  const spicCount = contacts.data?.items.filter(row => row.data.spicPercentage != null).length ?? 0;
   const [edit, setEdit] = useState(false);
   const [delivery, setDelivery] = useState(false);
   const me = useOutletContext<Me>();
@@ -271,9 +277,11 @@ export function AccountDetail() {
       <PageHeader eyebrow="ACCOUNT" title={account.data.revision.data.name} description={accountAddress(account.data.revision.data) || 'Location not added'}
         action={<div className="actions"><button className="button" onClick={() => setEdit(true)}><Pencil size={15} />Edit account</button>{me.manufacturingEnabled && <button className="button" onClick={() => setDelivery(true)}><Plus size={15} />Add past delivery</button>}<Link className="button primary" to={`/records/new?accountId=${id}`}><Plus size={16} />New sales record</Link></div>} />
       {location.state?.notice && <Alert tone="warning">{location.state.notice}</Alert>}
-      <div className="account-detail-grid"><section className="panel details-panel"><h2>Company details</h2><dl><dt>City</dt><dd>{account.data.revision.data.city || 'Not added'}</dd><dt>State</dt><dd>{account.data.revision.data.state || 'Not added'}</dd><dt>Country</dt><dd>{account.data.revision.data.country || 'Not added'}</dd><dt>GST / tax reference</dt><dd>{account.data.revision.data.taxReference || 'Not added'}</dd></dl></section>
+      <div className="account-detail-grid"><section className="panel details-panel"><div className="section-heading compact spic-account-summary"><h2>Company details</h2>
+        {!contacts.loading && !contacts.error && spicCount > 0 && <span className="badge paid">SPIC enabled · {spicCount} {spicCount === 1 ? 'contact' : 'contacts'}</span>}
+      </div><dl><dt>City</dt><dd>{account.data.revision.data.city || 'Not added'}</dd><dt>State</dt><dd>{account.data.revision.data.state || 'Not added'}</dd><dt>Country</dt><dd>{account.data.revision.data.country || 'Not added'}</dd><dt>GST / tax reference</dt><dd>{account.data.revision.data.taxReference || 'Not added'}</dd></dl></section>
         <section className="panel details-panel"><div className="section-heading compact"><h2>Contact people</h2><button className="text-button" onClick={() => setContact('new')}><Plus size={15} />Add contact</button></div>
-          {contacts.error && <Alert>{contacts.error}</Alert>}{contacts.data?.items.map(row => <div className="contact-row" key={row.entityId}><UserRound size={20} /><div><strong>{row.data.name}</strong><small>{row.data.designation}</small><span><Mail size={12} /> {row.data.email || row.data.phone || 'No contact details'}</span>{row.data.email && row.data.phone && <span>{row.data.phone}</span>}</div><button className="icon-button" aria-label={`Edit ${row.data.name}`} onClick={() => setContact(row)}><Pencil size={16} /></button></div>)}
+          {contacts.error && <Alert>{contacts.error}</Alert>}{contacts.data?.items.map(row => <div className="contact-row" key={row.entityId}><UserRound size={20} /><div><strong>{row.data.name}</strong>{row.data.spicPercentage != null && <span className="badge">SPIC · {row.data.spicPercentage}%</span>}<small>{row.data.designation}</small><span><Mail size={12} /> {row.data.email || row.data.phone || 'No contact details'}</span>{row.data.email && row.data.phone && <span>{row.data.phone}</span>}</div><button className="icon-button" aria-label={`Edit ${row.data.name}`} onClick={() => setContact(row)}><Pencil size={16} /></button></div>)}
           {!contacts.loading && !contacts.error && !contacts.data?.items.length && <p className="muted">No contact people yet.</p>}
         </section></div>
       <section className="panel details-panel account-notes" aria-label="Saved account notes">

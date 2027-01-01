@@ -52,6 +52,25 @@ A private sales workspace: one customer account, one record per enquiry, and a d
 
 **Received** confirms payment and automatically closes an already-delivered sale. Payment can be received before dispatch; marking Delivered then automatically closes the sale without confirming payment again. Closing requires delivery and payment receipt; stock is checked at Dispatch. Payment notes can be saved independently. This replaces the earlier amount-based payment UI; historical amounts remain in saved versions.
 
+An account can have multiple **SPIC contacts**, each with a fixed **SPIC percentage** greater
+than 0 and at most 100. Add the tag and percentage in Contact people; these people need not be
+the enquiry contact. At Order in hand, each recipient's ID, name, phone and percentage are
+copied into that order. Later contact edits or removing a tag affect future orders, not existing
+confirmed obligations. Sales records show a separate **SPIC paid** checkbox for each recipient;
+all must be confirmed before **Received** can complete or a delivered sale can close. The exact
+recipients and percentages are checked on save; individual payout dates remain in record history
+and backups. **Save details** can retain individual payouts before payment receipt.
+Legacy single-recipient snapshots retain their original obligation.
+The account's **SPIC enabled** badge is derived from its current tagged contacts, with a contact
+count; there is no separately maintained account flag. Contact edits retain stable IDs, so names
+and phone changes do not detach historical sales.
+Existing unpaid orders without a prior SPIC check pick up the account's current terms when next
+processed. Already-paid or closed records are not retrospectively changed. Orders without SPIC
+retain the normal receipt flow. The app tracks the agreed percentage and payout confirmation,
+not a calculated commission amount or an automatic payment.
+Contact snapshots, the sale's account ID, order dates and individual payout dates provide links
+for future contact/account/sale usage reporting; no usage report or last-used dashboard is added.
+
 Feedback is tracked separately after closure. Undo feedback receipt before reopening a record to correct its stage; the previous feedback confirmation remains in history. Discarded records retain their feedback state and are read-only.
 
 For newly created shared-workspace sales, Dispatch deducts each product's combined part quantity

@@ -2358,6 +2358,25 @@ th {
 .bt-route-preview li { display: flex; gap: 15px; padding: 18px; border-bottom: 1px solid #edf0f5; }
 .bt-route-preview li:last-child { border-bottom: 0; }
 .bt-route-preview li>div { min-width: 0; }
+.spic-payment { margin-top: 18px; }
+.spic-payment h3 { margin: 0 0 8px; }
+.spic-payment p { overflow-wrap: anywhere; }
+.check-card { position: relative; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 10px 12px; border: 1px solid #dfe5ed; border-radius: 8px; background: #fff; cursor: pointer; }
+.check-card + .check-card { margin-top: 8px; }
+.check-card:hover { border-color: #809bb4; }
+.check-card:focus-within { outline: 2px solid #315981; outline-offset: 3px; }
+.check-card input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.check-card > span { pointer-events: none; }
+.check-card-tick { display: grid; place-items: center; flex-shrink: 0; width: 20px; height: 20px; border: 1.5px solid #b4c1cf; border-radius: 4px; color: transparent; background: white; }
+.check-card-content { display: grid; gap: 4px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.check-card-content small { color: #64748b; }
+.check-card.selected { border-color: #9ac9ae; background: #f3faf6; }
+.check-card.selected .check-card-tick { border-color: #248353; background: #248353; color: white; }
+.check-card.disabled { cursor: not-allowed; }
+.check-card.disabled:not(.selected) { opacity: .65; }
+.spic-recipient { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.spic-recipient-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.spic-account-summary { flex-wrap: wrap; gap: 10px; }
 .bt-route-preview strong { font-size: 13px; }
 .bt-route-preview p,.bt-route-preview small { display: block; font-size: 11px; margin-top: 8px; line-height: 1.8; overflow-wrap: anywhere; white-space: pre-wrap; }
 .bt-route-preview small { color: #8191a4; }

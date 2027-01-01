@@ -672,6 +672,30 @@ class FirestoreRepository:
                     self._reference(contact, "contact")
                     if contact["accountId"] != data["accountId"]:
                         raise Problem("Choose a contact belonging to this account.")
+                if kind == "record" and data.get("spicChecked"):
+                    parent = self._revision(revision["parents"][0])["data"] if revision["parents"] else {}
+                    if not parent.get("spicChecked"):
+                        candidates = filtered(self._entities("contact", include_conflicts=True),
+                                              "accountId", "==", data["accountId"])
+                        spic_contacts = []
+                        for item in candidates.stream(transaction=transaction):
+                            for head in item.to_dict()["heads"]:
+                                contact_data = self._revision(head)["data"]
+                                if contact_data.get("spicPercentage") is not None:
+                                    spic_contacts.append((item.id, contact_data))
+                        actual = sorted([
+                            (key, row["name"], row["spicPercentage"], row.get("phone", ""))
+                            for key, row in spic_contacts
+                        ])
+                        wanted = sorted([
+                            (spic["contactId"], spic["contactName"], spic["percentage"], spic["contactPhone"])
+                            for spic in data["spics"]
+                        ])
+                        if actual != wanted:
+                            raise Problem(
+                                "The account SPIC contact changed. Refresh and review before saving.",
+                                409, "spic_changed",
+                            )
             claims = {}
             if kind in ("account", "model"):
                 keys = {account_name_key(data["name"])}
