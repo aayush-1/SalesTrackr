@@ -122,7 +122,7 @@ test('CSV preview skips duplicates and imports contact and machine information w
   expect(japan.data.notes).toContain('sales@example.com');
   const contacts = await (await request.get(`/api/contacts?accountId=${japan.entityId}`)).json();
   expect(contacts.items.map((item: { data: unknown }) => item.data)).toEqual([{
-    accountId: japan.entityId, name: japan.data.name, email: 'sales@example.com', phone: '+81 123', designation: '',
+    accountId: japan.entityId, name: japan.data.name, email: 'sales@example.com', phone: '+81 123', designation: '', spicPercentage: null,
   }]);
   await page.getByRole('button', { name: 'Close dialog', exact: true }).click();
   await page.getByRole('link', { name: 'International', exact: true }).click();
@@ -234,7 +234,7 @@ test('retry a lost JSON contact save without creating another account or contact
   const accountId = (await (await request.get(`/api/accounts?search=${encodeURIComponent(name)}`)).json()).items[0].entityId;
   const contacts = await (await request.get(`/api/contacts?accountId=${accountId}`)).json();
   expect(contacts.items).toHaveLength(1);
-  expect(contacts.items[0].data).toEqual({ accountId, name: 'Jo', designation: 'Manager', email: row.email, phone: row.phone });
+  expect(contacts.items[0].data).toEqual({ accountId, name: 'Jo', designation: 'Manager', email: row.email, phone: row.phone, spicPercentage: null });
 });
 
 test('bulk upload rejects misspelled countries without importing accounts', async ({ page }) => {
