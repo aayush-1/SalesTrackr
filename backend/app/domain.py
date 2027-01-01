@@ -183,6 +183,28 @@ class ContactFields(Model):
 
 class ContactData(ContactFields):
     accountId: Identifier
+    spicPercentage: Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)] | None = None
+
+
+class SpicTerms(Model):
+    contactId: Identifier
+    contactName: Name
+    contactPhone: Annotated[str, StringConstraints(max_length=80)] = ""
+    percentage: Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)]
+    paid: bool = False
+    paidOn: date | None = None
+
+    @model_validator(mode="after")
+    def payment_date(self):
+        if self.paid != (self.paidOn is not None):
+            raise ValueError("SPIC payment confirmation requires its actual date.")
+        return self
+
+
+class SpicPayment(Model):
+    contactId: Identifier
+    percentage: Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)]
+    paid: bool
 
 
 class RecordFields(Model):
@@ -234,6 +256,9 @@ class RecordData(RecordFields):
     paymentReceivedOn: date | None = None
     paymentDueOn: date | None = None
     paymentNote: Text = ""
+    spicChecked: bool = False
+    spic: SpicTerms | None = None
+    spics: list[SpicTerms] = Field(default_factory=list, max_length=100)
     feedbackReceived: bool = False
     feedbackReceivedOn: date | None = None
     nextFollowUpOn: date | None = None
@@ -249,6 +274,10 @@ class RecordData(RecordFields):
             data = {
                 key: value for key, value in data.items() if key not in ("stockUpdated", "stockUpdatedOn")
             }
+            if data.get("spic"):
+                if data.get("spics"):
+                    raise ValueError("SPIC terms cannot use both legacy and multiple-contact formats.")
+                data = {**data, "spics": [data["spic"]], "spic": None}
         if (
             isinstance(data, dict)
             and data.get("workflowVersion", 1) in (1, 2)
@@ -280,6 +309,15 @@ class RecordData(RecordFields):
         elif self.discardNote or self.discardedOn is not None:
             raise ValueError("Discard details require a discarded record.")
         ordered = "order_received" in self.stageDates
+        if len({spic.contactId for spic in self.spics}) != len(self.spics):
+            raise ValueError("Each SPIC contact must appear once in an order.")
+        if self.spics and (not self.spicChecked or not ordered):
+            raise ValueError("SPIC terms require a checked, confirmed order.")
+        for spic in self.spics:
+            if spic.paidOn and not self.stageDates["order_received"] <= spic.paidOn <= today():
+                raise ValueError("SPIC payment date must be between order confirmation and today.")
+        if self.paymentReceived and any(not spic.paid for spic in self.spics):
+            raise ValueError("Confirm every SPIC paid before completing payment received.")
         if self.paymentReceived and (not ordered or self.paymentReceivedOn is None):
             raise ValueError("Payment receipt requires Order in hand and a received date.")
         if self.paymentReceivedOn and (
@@ -293,6 +331,8 @@ class RecordData(RecordFields):
                 raise ValueError("Closing requires delivery and payment receipt.")
             if self.paymentReceivedOn > self.stageDates["closed"]:
                 raise ValueError("Closed date cannot precede payment receipt.")
+            if any(spic.paidOn > self.stageDates["closed"] for spic in self.spics):
+                raise ValueError("Closed date cannot precede SPIC payment.")
         if self.feedbackReceived:
             if "closed" not in self.stageDates or self.feedbackReceivedOn is None:
                 raise ValueError("Feedback receipt requires a closed record and a received date.")
@@ -315,6 +355,10 @@ class PaymentChange(Model):
     occurredOn: date | None = None
     note: Text | None = None
     reason: Text = ""
+    spicPaid: bool | None = None
+    spicContactId: Identifier | None = None
+    spicPercentage: Annotated[float, Field(gt=0, le=100, allow_inf_nan=False)] | None = None
+    spicPayments: list[SpicPayment] | None = Field(default=None, max_length=100)
 
 
 class FeedbackChange(Model):
@@ -395,12 +439,16 @@ def stage_change(record: RecordData, change: StageChange) -> RecordData:
             paymentReceived=False,
             paymentDueOn=None,
             paymentReceivedOn=None,
+            spicChecked=False,
+            spic=None,
+            spics=[],
         )
     return RecordData.model_validate(result)
 
 
 def payment_change(record: RecordData, change: PaymentChange) -> RecordData:
-    if change.received is None and change.note is None:
+    if (change.received is None and change.note is None and change.spicPaid is None
+            and change.spicPayments is None):
         raise Problem("Enter payment details or confirm receipt.")
     if change.occurredOn is not None and change.received is not True:
         raise Problem("A receipt date requires Received confirmation.")
@@ -409,6 +457,34 @@ def payment_change(record: RecordData, change: PaymentChange) -> RecordData:
     if "closed" in record.stageDates and change.received is False:
         raise Problem("Reopen the record before undoing payment receipt.")
     result = record.model_dump()
+    confirmations = change.spicPayments
+    if change.spicPaid is not None:
+        if confirmations is not None or len(record.spics) != 1:
+            raise Problem("Confirm each SPIC contact separately.", 422, "spic_confirmation_invalid")
+        spic = record.spics[0]
+        if change.spicPaid and (
+            change.spicContactId != spic.contactId or change.spicPercentage != spic.percentage
+        ):
+            raise Problem("The SPIC person or percentage changed. Refresh and confirm the correct payout.",
+                          409, "spic_changed")
+        confirmations = [
+            SpicPayment(contactId=spic.contactId, percentage=spic.percentage, paid=change.spicPaid),
+        ]
+    if confirmations is not None:
+        if len({value.contactId for value in confirmations}) != len(confirmations):
+            raise Problem("Confirm each SPIC contact only once.", 422, "spic_confirmation_invalid")
+        by_contact = {spic["contactId"]: spic for spic in result["spics"]}
+        for value in confirmations:
+            spic = by_contact.get(value.contactId)
+            if not spic or value.percentage != spic["percentage"]:
+                raise Problem("The SPIC contacts or percentages changed. Refresh before confirming payout.",
+                              409, "spic_changed")
+            if not value.paid and record.paymentReceived and change.received is not False:
+                raise Problem("Undo payment received before clearing SPIC paid.", 409, "spic_payment_locked")
+            spic.update(paid=value.paid, paidOn=(spic["paidOn"] or today()) if value.paid else None)
+    if change.received is True and any(not spic["paid"] for spic in result["spics"]):
+        raise Problem("Confirm every SPIC paid before completing payment received.",
+                      422, "spic_payment_required")
     if change.note is not None:
         result["paymentNote"] = change.note
     if change.received is not None:

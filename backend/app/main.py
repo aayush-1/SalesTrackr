@@ -218,6 +218,14 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
                     related[kind] = repo.current(entity_id, kind)
                 except Problem as error:
                     related["errors"][kind] = error.message
+        from .spic import order_spic_preview
+
+        try:
+            spics = order_spic_preview(repo, data)
+            if spics:
+                related["spics"] = spics
+        except Problem as error:
+            related["errors"]["spic"] = error.message
         return related
 
     def saved_response(result):
@@ -597,12 +605,21 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
 
     @app.post("/api/contacts")
     def create_contact(body: Write[ContactData], request: Request):
-        return mutate("contact", body, "create_contact", request, lambda _: body.data, create=True)
+        return mutate("contact", body, "create_contact", request,
+                      lambda _: checked_contact(body), create=True)
+
+    def checked_contact(body, old=None):
+        data = body.data
+        if old and "spicPercentage" not in data.model_fields_set:
+            data = ContactData.model_validate({
+                **data.model_dump(), "spicPercentage": old.get("spicPercentage"),
+            })
+        return data
 
     @app.patch("/api/contacts/{entity_id}")
     def edit_contact(entity_id: str, body: Write[ContactData], request: Request):
         require_id(entity_id, body.entityId)
-        return mutate("contact", body, "edit_contact", request, lambda _: body.data)
+        return mutate("contact", body, "edit_contact", request, lambda old: checked_contact(body, old))
 
     def record_page(view, search, account_id, stage, date_basis, start, end, due, offset, limit):
         if indexed:
@@ -741,12 +758,21 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
     @app.post("/api/records/{entity_id}/stage")
     def stage(entity_id: str, body: Write[StageChange], request: Request):
         require_id(entity_id, body.entityId)
+        def transform(old):
+            from .spic import checked_order
+
+            # Snapshot at order confirmation, before payment can auto-close on delivery.
+            if body.data.stage == "order_received" and "order_received" not in old["stageDates"]:
+                updated = stage_change(RecordData.model_validate(old), body.data).model_dump(mode="json")
+                return checked_order(repo, updated)
+            return stage_change(checked_order(repo, old), body.data)
+
         return mutate(
             "record",
             body,
             "stage",
             request,
-            lambda old: stage_change(RecordData.model_validate(old), body.data),
+            transform,
         )
 
     @app.post("/api/records/{entity_id}/payment")
@@ -757,8 +783,13 @@ def create_app(settings: Settings | None = None, repository: Repository | None =
             body,
             "payment",
             request,
-            lambda old: payment_change(RecordData.model_validate(old), body.data),
+            lambda old: payment_change(checked_payment_order(old), body.data),
         )
+
+    def checked_payment_order(old):
+        from .spic import checked_order
+
+        return checked_order(repo, old)
 
     @app.post("/api/records/{entity_id}/followups")
     def followup(entity_id: str, body: Write[FollowUp], request: Request):

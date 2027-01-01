@@ -12,6 +12,16 @@ export function Alert({ children, tone = 'error' }: { children: ReactNode; tone?
 export function Loading() {
   return <div className="loading"><LoaderCircle className="spin" size={22} /> Loading your workspace...</div>;
 }
+export function CheckCard({ label, checked, onChange, disabled = false, children }: {
+  label: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; children: ReactNode;
+}) {
+  return <label className={`check-card${checked ? ' selected' : ''}${disabled ? ' disabled' : ''}`}>
+    <input type="checkbox" aria-label={label} checked={checked} disabled={disabled}
+      onChange={event => onChange(event.target.checked)} />
+    <span className="check-card-tick" aria-hidden="true"><Check size={14} /></span>
+    <span className="check-card-content">{children}</span>
+  </label>;
+}
 export function PageHeader({ eyebrow, title, description, action }: {
   eyebrow: string; title: string; description?: string; action?: ReactNode;
 }) {

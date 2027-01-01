@@ -2,9 +2,9 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { ArchiveX, ArrowRight, Building2, CalendarDays, Check, CircleDollarSign, Clock3, History, MessageSquareText, Pencil, Plus } from 'lucide-react';
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router-dom';
 import { allAccounts, RefreshContext, useResource, useSave } from '../api';
-import { Alert, Back, Field, Loading, Modal, PageHeader, PaymentBadge, SaveButton, StageBadge, Timeline, TrackedForm, formValues, markFormSaved } from '../components';
+import { Alert, Back, CheckCard, Field, Loading, Modal, PageHeader, PaymentBadge, SaveButton, StageBadge, Timeline, TrackedForm, formValues, markFormSaved } from '../components';
 import { currentStage, formatDate, labels, stages } from '../types';
-import type { Account, Contact, Me, Page, RecordWorkspace, Revision, SalePart, SalesRecord } from '../types';
+import type { Account, Contact, Me, Page, RecordWorkspace, Revision, SalePart, SalesRecord, SpicTerms } from '../types';
 import { AccountForm } from './accounts';
 import { countryKey, type CountryCatalog } from './account-country-names';
 import { PartLines, SalesPartsPanel } from './sales-parts';
@@ -168,16 +168,31 @@ type RecordPanelProps = {
   actions: { busy: boolean; begin: () => boolean; end: () => void };
 };
 
-function PaymentPanel({ row, note, onNoteChange, done, actions }: RecordPanelProps & {
-  note: string; onNoteChange: (note: string) => void;
+function PaymentPanel({ row, note, onNoteChange, done, actions, spics, spicError }: RecordPanelProps & {
+  note: string; onNoteChange: (note: string) => void; spics: SpicTerms[]; spicError?: string;
 }) {
   const record = row.data;
-  const { save, busy, error } = useSave<SalesRecord>('record', row.entityId, row.id);
+  const { save, busy, error, unconfirmed } = useSave<SalesRecord>('record', row.entityId, row.id);
   const closed = currentStage(record) === 'closed';
+  const [paidContacts, setPaidContacts] = useState(() => spics.filter(spic => spic.paid).map(spic => spic.contactId));
+  const [pendingMode, setPendingMode] = useState<'details' | 'received' | 'undo' | null>(null);
+  const allSpicsPaid = spics.every(spic => paidContacts.includes(spic.contactId));
+  const spicsChanged = spics.some(spic => spic.paid !== paidContacts.includes(spic.contactId));
+  const dirty = note !== record.paymentNote || spicsChanged;
+  const locked = busy || actions.busy;
   const persist = async (received: boolean | undefined, form: HTMLFormElement | null) => {
+    const mode = received === undefined ? 'details' : received ? 'received' : 'undo';
+    if (unconfirmed && pendingMode !== mode) return;
     if (!actions.begin()) return;
+    setPendingMode(mode);
     try {
-      const result = await save(`/records/${row.entityId}/payment`, { received, note });
+      const result = await save(`/records/${row.entityId}/payment`, {
+        received, note, ...(received !== false && record.stageDates.order_received && spics.length && (spicsChanged || received) ? {
+          spicPayments: spics.map(spic => ({
+            contactId: spic.contactId, percentage: spic.percentage, paid: paidContacts.includes(spic.contactId),
+          })),
+        } : {}),
+      });
       if (result) { if (form) markFormSaved(form); done(result.warning); }
     } finally { actions.end(); }
   };
@@ -185,21 +200,35 @@ function PaymentPanel({ row, note, onNoteChange, done, actions }: RecordPanelPro
     <div className="section-heading compact"><h2><CircleDollarSign size={20} /> Payment</h2><PaymentBadge data={record} /></div>
     <p className="pre-wrap">{record.paymentNote || 'No payment details.'}</p>
     {record.paymentReceived && <p className="help-text">Received on {formatDate(record.paymentReceivedOn)}.</p>}
+    {spics.map(spic => <p key={spic.contactId}>SPIC: {spic.contactName} · {spic.percentage}% · {spic.paid ? `Paid on ${formatDate(spic.paidOn)}` : 'Not paid'}</p>)}
     <p className="help-text">Payment state retained at discard. This record is read-only.</p>
   </section>;
   return <section className="panel payment-panel">
     <div className="section-heading compact"><h2><CircleDollarSign size={20} /> Payment</h2><PaymentBadge data={record} /></div>
-    <TrackedForm data-dirty={note !== record.paymentNote ? 'true' : 'false'} onSubmit={async event => { event.preventDefault(); await persist(undefined, event.currentTarget); }}>
-      <Field label="Payment details"><textarea rows={3} maxLength={10000} value={note} onChange={e => onNoteChange(e.target.value)} placeholder="Payment reference or notes (optional)" /></Field>
+    <TrackedForm data-dirty={dirty ? 'true' : 'false'} onSubmit={async event => { event.preventDefault(); await persist(undefined, event.currentTarget); }}>
+      <Field label="Payment details"><textarea rows={3} maxLength={10000} value={note} disabled={busy || unconfirmed} onChange={e => onNoteChange(e.target.value)} placeholder="Payment reference or notes (optional)" /></Field>
+      {spicError && <Alert>{spicError}</Alert>}
+      {spics.length > 0 && <section className="spic-payment" aria-label="SPIC payment">
+        <div className="section-heading compact"><h3>SPIC payments</h3><small>{spics.filter(spic => paidContacts.includes(spic.contactId)).length} / {spics.length} confirmed</small></div>
+        {spics.map(spic => <CheckCard key={spic.contactId} label={`SPIC paid to ${spic.contactName} (${spic.percentage}%)`}
+          checked={paidContacts.includes(spic.contactId)} disabled={locked || unconfirmed || record.paymentReceived || !record.stageDates.order_received}
+          onChange={checked => setPaidContacts(current => checked ? [...current, spic.contactId] : current.filter(id => id !== spic.contactId))}>
+          <span className="spic-recipient"><strong>{spic.contactName}</strong><span className="badge">{spic.percentage}%</span></span>
+          <small className="spic-recipient-meta">
+            {spic.contactPhone && <span>{spic.contactPhone}</span>}
+            <span>{spic.paidOn ? `Paid on ${formatDate(spic.paidOn)}` : paidContacts.includes(spic.contactId) ? 'SPIC paid' : 'Confirm SPIC paid'}</span>
+          </small>
+        </CheckCard>)}
+      </section>}
       {error && <Alert>{error}</Alert>}
       <div className="form-footer">
-        {note !== record.paymentNote && <SaveButton busy={busy || actions.busy}>Save details</SaveButton>}
-        <button type="button" className="button primary" disabled={busy || actions.busy || !record.stageDates.order_received || record.paymentReceived}
+        {dirty && <SaveButton busy={busy || actions.busy} disabled={unconfirmed && pendingMode !== 'details'}>Save details</SaveButton>}
+        <button type="button" className="button primary" disabled={locked || !record.stageDates.order_received || record.paymentReceived || !!spicError || !allSpicsPaid || (unconfirmed && pendingMode !== 'received')}
           onClick={e => void persist(true, e.currentTarget.form)}><Check size={16} />{busy ? 'Saving...' : 'Received'}</button>
       </div>
       {record.paymentReceived && <p className="help-text">Received on {formatDate(record.paymentReceivedOn)}.</p>}
-      {!record.paymentReceived && <p className="help-text">If already delivered, Received also closes the sale.</p>}
-      {record.paymentReceived && !closed && <button type="button" className="text-button" disabled={busy || actions.busy} onClick={e => void persist(false, e.currentTarget.form)}>Undo received</button>}
+      {!record.paymentReceived && <p className="help-text">{spics.length ? 'Confirm each SPIC paid, then mark payment Received.' : 'If already delivered, Received also closes the sale.'}</p>}
+      {record.paymentReceived && !closed && <button type="button" className="text-button" disabled={busy || actions.busy || (unconfirmed && pendingMode !== 'undo')} onClick={e => void persist(false, e.currentTarget.form)}>Undo received</button>}
     </TrackedForm>
   </section>;
 }
@@ -249,6 +278,7 @@ function RecordHistory({ id }: { id: string }) {
           <div><dt>Feedback</dt><dd>{row.data.feedbackReceived ? `Received on ${formatDate(row.data.feedbackReceivedOn)}` : 'Not received'}</dd></div></dl>
         <p className="pre-wrap">{row.data.productNotes}</p><p className="pre-wrap">{row.data.notes}</p>
         {row.data.paymentNote && <p className="pre-wrap">{row.data.paymentNote}</p>}
+        {(row.data.spics ?? (row.data.spic ? [row.data.spic] : [])).map(spic => <p key={spic.contactId}>SPIC: {spic.contactName} · {spic.percentage}%{spic.contactPhone ? ` · ${spic.contactPhone}` : ''} · {spic.paid ? `Paid on ${formatDate(spic.paidOn)}` : 'Pending'}</p>)}
         {row.data.discarded && <><p>Discarded on {formatDate(row.data.discardedOn)}</p><p className="pre-wrap">{row.data.discardNote}</p></>}
       </div>
     </details>)}
@@ -330,6 +360,7 @@ export function RecordDetail() {
             {[...record.followUps].reverse().map(f => <div className="followup-entry" key={f.id}><strong>{formatDate(f.occurredOn)}</strong><p className="pre-wrap">{f.note}</p><small>Entered {formatDate(f.recordedAt)}</small></div>)}
           </section></div>
           <aside><PaymentPanel key={row.id} row={row} actions={recordActions} note={paymentDraft?.entityId === row.entityId ? paymentDraft.note : record.paymentNote}
+            spics={data.related.spics ?? record.spics ?? (record.spic ? [record.spic] : [])} spicError={errors.spic}
             onNoteChange={note => setPaymentDraft({ entityId: row.entityId, note })}
             done={warning => { setPaymentDraft(null); setNotice(warning); }} />
             <FeedbackPanel key={`feedback-${row.id}`} row={row} actions={recordActions} done={setNotice} />
